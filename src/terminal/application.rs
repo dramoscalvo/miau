@@ -93,6 +93,7 @@ pub enum Action {
     Quit,
     Stop,
     Finish,
+    Remove,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

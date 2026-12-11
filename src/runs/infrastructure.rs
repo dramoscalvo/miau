@@ -9,7 +9,7 @@ use super::{
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 #[derive(Debug, Clone)]
 pub struct FileRepository {
@@ -100,6 +100,19 @@ impl RunRepository for FileRepository {
         // Newest first: ids are zero-padded sequence numbers.
         runs.sort_by(|a, b| b.id.cmp(&a.id));
         Ok(runs)
+    }
+
+    fn remove(&self, id: &str) -> Result<(), RepositoryError> {
+        // A recursive delete must never reach outside its own run directory.
+        let mut components = Path::new(id).components();
+        if !matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            return Err(RepositoryError::UnsafeRunId(id.to_owned()));
+        }
+        let dir = self.run_dir(id);
+        fs::remove_dir_all(&dir).map_err(|e| Self::map_io(&dir, e))
     }
 }
 
@@ -233,6 +246,38 @@ mod tests {
         }
         let ids: Vec<_> = repo.list().unwrap().into_iter().map(|run| run.id).collect();
         assert_eq!(ids, ["010", "002", "001"]);
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn remove_deletes_the_run_directory_and_its_artifacts() {
+        let dir = std::env::temp_dir().join(format!("miau-remove-{}", std::process::id()));
+        let repo = FileRepository::new(&dir);
+        repo.save(&run("001")).unwrap();
+        repo.save(&run("002")).unwrap();
+        repo.write("002", "plan.md", "plan").unwrap();
+
+        repo.remove("002").unwrap();
+
+        let ids: Vec<_> = repo.list().unwrap().into_iter().map(|run| run.id).collect();
+        assert_eq!(
+            (ids, dir.join("002").exists()),
+            (vec!["001".to_owned()], false)
+        );
+        let _ = fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn remove_refuses_an_id_outside_its_own_run_directory() {
+        let dir = std::env::temp_dir().join(format!("miau-remove-unsafe-{}", std::process::id()));
+        let repo = FileRepository::new(dir.join("runs"));
+        repo.save(&run("001")).unwrap();
+
+        for id in ["", ".", "..", "../runs", "001/..", "/tmp"] {
+            assert!(
+                matches!(repo.remove(id), Err(RepositoryError::UnsafeRunId(_))),
+                "{id:?} was not refused"
+            );
+        }
+        assert!(dir.join("runs/001/state.json").exists());
         let _ = fs::remove_dir_all(dir);
     }
     #[test]

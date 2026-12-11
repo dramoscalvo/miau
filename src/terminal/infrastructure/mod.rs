@@ -192,6 +192,22 @@ fn opens_shell(code: KeyCode, mode: &Mode) -> bool {
     code == KeyCode::Char('!') && matches!(mode, Mode::RunList | Mode::Gate | Mode::Streaming)
 }
 
+fn asks_to_remove_run(code: KeyCode, mode: &Mode, has_runs: bool) -> bool {
+    code == KeyCode::Char('d') && matches!(mode, Mode::RunList) && has_runs
+}
+
+/// The removal question stays over the list so the operator sees which run it deletes.
+fn shows_run_list(mode: &Mode) -> bool {
+    matches!(mode, Mode::RunList | Mode::Confirm(Action::Remove))
+}
+
+/// A project shows errors only at its current step, so an old error never labels a step under review.
+fn shows_error(mode: &Mode, detail_view: DetailView, at_cursor: bool) -> bool {
+    shows_run_list(mode)
+        || at_cursor
+        || matches!(detail_view, DetailView::Decisions | DetailView::Diagram)
+}
+
 fn returns_to_run_list(code: KeyCode, mode: &Mode) -> bool {
     code == KeyCode::Char('b') && matches!(mode, Mode::Gate)
 }
@@ -233,6 +249,7 @@ fn confirmation_result_mode(action: Action, confirmed: bool) -> Option<Mode> {
         (Action::Quit, true) => None,
         (Action::Stop | Action::Finish, true) | (Action::Finish, false) => Some(Mode::Gate),
         (Action::Quit | Action::Stop, false) => Some(Mode::Streaming),
+        (Action::Remove, _) => Some(Mode::RunList),
     }
 }
 
@@ -1148,6 +1165,7 @@ impl App {
                         match action {
                             Action::Quit | Action::Stop => self.stop_running()?,
                             Action::Finish => self.finish_run()?,
+                            Action::Remove => self.remove_selected()?,
                         }
                         let mode = confirmation_result_mode(action, true);
                         let should_quit = mode.is_none();
@@ -1238,12 +1256,19 @@ impl App {
             self.ui.mode = Mode::Confirm(Action::Finish);
             return Ok(false);
         }
+        if asks_to_remove_run(code, &self.ui.mode, !self.runs.is_empty()) {
+            self.ui.update(Message::ClearRunIdQuery);
+            self.ui.error = None;
+            self.ui.mode = Mode::Confirm(Action::Remove);
+            return Ok(false);
+        }
         if opens_step_editor(code, &self.ui.mode) {
             self.ui.update(Message::ClearRunIdQuery);
             self.open_step_editor();
             return Ok(false);
         }
         if matches!(self.ui.mode, Mode::RunList) {
+            self.ui.error = None;
             let last = self.runs.len().saturating_sub(1);
             let ids = || self.runs.iter().map(|run| run.id.clone()).collect();
             match code {
@@ -1521,6 +1546,20 @@ impl App {
         self.ui.error = None;
         Ok(())
     }
+    /// Delete the selected run, then reload the list from disk, which stays canonical after a partial delete.
+    /// A failed delete is shown on the list instead of closing miau.
+    fn remove_selected(&mut self) -> Result<()> {
+        let Some(listed) = self.runs.get(self.ui.selected) else {
+            return Ok(());
+        };
+        let removal = self.repository.remove(&listed.id);
+        self.runs = self.repository.list()?;
+        self.ui.selected = self.ui.selected.min(self.runs.len().saturating_sub(1));
+        self.ui.error = removal
+            .err()
+            .map(|error| format!("run not deleted completely: {error}"));
+        Ok(())
+    }
     fn finish_run(&mut self) -> Result<()> {
         let run = self.run.as_mut().ok_or_else(|| anyhow!("no run"))?;
         self.orchestrator.finish(run)?;
@@ -1759,14 +1798,14 @@ async fn event_loop(
 
 fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     let prompt = matches!(app.ui.mode, Mode::Prompt(_)).then_some(app.ui.prompt.as_str());
-    let areas = if matches!(app.ui.mode, Mode::RunList) {
+    let areas = if shows_run_list(&app.ui.mode) {
         layout::run_list_areas(frame.area())
     } else if app.ui.references_open {
         layout::reference_areas(frame.area(), prompt)
     } else {
         layout::areas(frame.area(), prompt)
     };
-    if matches!(app.ui.mode, Mode::RunList) {
+    if shows_run_list(&app.ui.mode) {
         flow::render_runs(
             frame,
             areas.flow,
@@ -1853,14 +1892,13 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
         can_prompt: app.prompt_ready(),
         can_discuss: app.discuss_ready(),
         can_finish: can_finish(app.run.as_ref(), &app.ui.mode),
-        error: if matches!(
+        error: if shows_error(
+            &app.ui.mode,
             app.ui.detail_view,
-            DetailView::Decisions | DetailView::Diagram
-        ) || app
-            .run
-            .as_ref()
-            .is_some_and(|run| run.cursor == app.ui.viewed_node)
-        {
+            app.run
+                .as_ref()
+                .is_some_and(|run| run.cursor == app.ui.viewed_node),
+        ) {
             app.ui.error.as_deref()
         } else {
             None
@@ -2111,6 +2149,61 @@ mod tests {
                 can_finish(Some(&complete), &Mode::Gate),
             ),
             (true, false, false)
+        );
+    }
+
+    #[test]
+    fn d_asks_to_remove_a_run_only_on_a_run_list_with_runs() {
+        assert_eq!(
+            [
+                (Mode::RunList, true),
+                (Mode::RunList, false),
+                (Mode::Gate, true),
+                (Mode::Streaming, true),
+            ]
+            .map(|(mode, has_runs)| super::asks_to_remove_run(
+                KeyCode::Char('d'),
+                &mode,
+                has_runs
+            )),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn run_removal_confirmation_keeps_the_run_list_visible() {
+        assert_eq!(
+            [
+                Mode::RunList,
+                Mode::Confirm(Action::Remove),
+                Mode::Confirm(Action::Finish),
+                Mode::Gate,
+            ]
+            .map(|mode| super::shows_run_list(&mode)),
+            [true, true, false, false]
+        );
+    }
+
+    #[test]
+    fn the_run_list_shows_errors_and_a_project_shows_them_at_its_current_step() {
+        assert_eq!(
+            [
+                (Mode::RunList, DetailView::Review, false),
+                (Mode::Confirm(Action::Remove), DetailView::Review, false),
+                (Mode::Gate, DetailView::Review, true),
+                (Mode::Gate, DetailView::Diagram, false),
+                (Mode::Gate, DetailView::Review, false),
+            ]
+            .map(|(mode, view, at_cursor)| super::shows_error(&mode, view, at_cursor)),
+            [true, true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn remove_confirmation_returns_to_the_run_list_either_way() {
+        assert_eq!(
+            [true, false].map(|confirmed| confirmation_result_mode(Action::Remove, confirmed)),
+            [Some(Mode::RunList), Some(Mode::RunList)]
         );
     }
 

@@ -21,8 +21,9 @@ the source; the installed executable does not depend on the checkout remaining i
 
 ## Workflow
 
-Press `n` to create a run or Enter to open one. Press `p` to write an initial prompt, `i` to enter Insert mode,
-Enter to save, and `s` to start the step. After each agent finishes, choose what happens next:
+Press `n` to create a run, Enter to open one, or `d` to delete one after confirmation. Press `p` to write an initial
+prompt, `i` to enter Insert mode, Enter to save, and `s` to start the step. After each agent finishes, choose what
+happens next:
 
 | Key | Action |
 | --- | --- |

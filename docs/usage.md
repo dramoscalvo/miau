@@ -10,6 +10,11 @@ Enter; leading zeros are optional, so `1` opens run `001`. The selection follows
 the typed ID or reports that no run matches. Backspace removes a digit, and Esc or any movement key clears the ID.
 Press `n` to create a run, or Enter to open the selected run.
 
+Press `d` on the run list to delete the selected run. miau asks for a confirmation in the bottom bar: `y` deletes the
+run directory, with its `state.json`, artifacts, and earlier versions, and `n` or Esc keeps it. The deletion is
+permanent; miau does not keep a copy. miau never deletes a run without this confirmation. If the deletion fails, the
+run list shows the error and reloads from disk, so it also shows a run that was deleted only partially.
+
 Each run can have a title, which the list and the selected-run pane show next to its ID. When a step starts for the
 first time with an initial prompt, an untitled run takes the first nonblank line of that prompt as its title, without
 leading `#` characters and limited to 80 columns. Press `t` on the run list to set or change the selected run's title in

@@ -29,6 +29,8 @@ pub enum RepositoryError {
     },
     #[error("artifact path escapes its run directory: {0}")]
     UnsafeArtifact(String),
+    #[error("run id is not a single directory name: {0:?}")]
+    UnsafeRunId(String),
     #[error("artifact version namespace exhausted for {0}")]
     ArtifactVersionsExhausted(String),
 }
@@ -37,6 +39,8 @@ pub trait RunRepository {
     fn load(&self, id: &str) -> Result<Run, RepositoryError>;
     fn save(&self, run: &Run) -> Result<(), RepositoryError>;
     fn list(&self) -> Result<Vec<Run>, RepositoryError>;
+    /// Permanently delete the run and every artifact it holds.
+    fn remove(&self, id: &str) -> Result<(), RepositoryError>;
 }
 
 pub trait ArtifactRepository {

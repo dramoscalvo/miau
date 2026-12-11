@@ -60,6 +60,7 @@ fn confirmation_text(action: &Action) -> &'static str {
         Action::Quit => "kill running agent and quit? y/n",
         Action::Stop => "stop running agent and keep miau open? y/n",
         Action::Finish => "finish this run and skip all unfinished steps? y/n",
+        Action::Remove => "delete the selected run and all its files permanently? y/n",
     }
 }
 
@@ -241,7 +242,7 @@ fn all_hints(view: &HelpView<'_>) -> String {
     }
     let mut hints = match view.mode {
         Mode::RunList => {
-            "↑↓/j/k select run · g/G first/last · PgUp/PgDn page · type ID then enter open · t title · m steps · n new · ! shell · q quit"
+            "↑↓/j/k select run · g/G first/last · PgUp/PgDn page · type ID then enter open · t title · m steps · n new · d delete · ! shell · q quit"
                 .into()
         }
         Mode::Streaming => {
@@ -499,6 +500,23 @@ mod tests {
             confirmation_text(&Action::Finish),
             "finish this run and skip all unfinished steps? y/n"
         );
+    }
+
+    #[test]
+    fn remove_confirmation_warns_that_the_run_files_are_deleted() {
+        assert_eq!(
+            confirmation_text(&Action::Remove),
+            "delete the selected run and all its files permanently? y/n"
+        );
+    }
+
+    #[test]
+    fn run_list_help_advertises_run_removal() {
+        let view = super::HelpView {
+            mode: &Mode::RunList,
+            ..gate_view()
+        };
+        assert!(super::all_hints(&view).contains("d delete"));
     }
 
     #[test]
