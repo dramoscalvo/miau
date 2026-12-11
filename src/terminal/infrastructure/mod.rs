@@ -105,10 +105,6 @@ fn handle_help_key(ui: &mut Model, key: KeyEvent) -> bool {
     }
     let typing = ui.reference_finder.is_some()
         || ui.run_title_draft.is_some()
-        || ui
-            .step_editor
-            .as_ref()
-            .is_some_and(|editor| editor.model_draft.is_some())
         || matches!(ui.mode, Mode::Prompt(_))
             && (ui.prompt_edit_mode == PromptEditMode::Insert
                 || ui.mode == Mode::Prompt(PromptKind::Answer));
@@ -150,7 +146,7 @@ fn run_title_message(key: KeyEvent) -> Option<Message> {
     }
 }
 
-/// What a key does in the step popup while no model is being typed.
+/// What a key does in the step popup while the model list is closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StepKey {
     Close,
@@ -173,15 +169,12 @@ fn step_key(key: KeyEvent) -> Option<StepKey> {
     }
 }
 
-/// Keys for the model line of the step popup; Enter is handled by the caller.
-fn step_model_message(key: KeyEvent) -> Option<Message> {
-    let modified = key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+/// Keys for the model list of the step popup; Enter is handled by the caller.
+fn model_picker_message(key: KeyEvent) -> Option<Message> {
     match key.code {
-        KeyCode::Esc => Some(Message::CancelStepModel),
-        KeyCode::Backspace => Some(Message::StepModelBackspace),
-        KeyCode::Char(character) if !modified => Some(Message::StepModelInput(character)),
+        KeyCode::Up | KeyCode::Char('k') => Some(Message::SelectPreviousModel),
+        KeyCode::Down | KeyCode::Char('j') => Some(Message::SelectNextModel),
+        KeyCode::Esc | KeyCode::Char('q') => Some(Message::CloseModelPicker),
         _ => None,
     }
 }
@@ -578,13 +571,22 @@ impl App {
                 ));
             }
             StepKey::Model => {
-                let model = node
-                    .model
-                    .as_deref()
-                    .or_else(|| self.agents.get(&node.agent).and_then(AgentConfig::model))
-                    .unwrap_or_default()
-                    .to_owned();
-                self.ui.update(Message::EditStepModel(model));
+                let agent = self.agents.get(&node.agent);
+                let choices = agent.map(AgentConfig::model_choices).unwrap_or_default();
+                if choices.is_empty() {
+                    self.ui.update(Message::StepEditorError(format!(
+                        "no models for {}; add `models` to agents.toml",
+                        node.agent
+                    )));
+                } else {
+                    let current = node
+                        .model
+                        .as_deref()
+                        .or_else(|| agent.and_then(AgentConfig::model))
+                        .map(str::to_owned);
+                    self.ui
+                        .update(Message::OpenModelPicker { choices, current });
+                }
             }
             StepKey::Session => {
                 let choices: Vec<_> = std::iter::once(None)
@@ -611,11 +613,11 @@ impl App {
             .ui
             .step_editor
             .as_ref()
-            .and_then(|editor| editor.model_draft.clone())
+            .and_then(|editor| editor.model_picker.as_ref()?.chosen().map(str::to_owned))
         else {
             return Ok(());
         };
-        self.ui.update(Message::CancelStepModel);
+        self.ui.update(Message::CloseModelPicker);
         self.change_step(|run| run.choose_step_model(step, &model, configured.as_deref()))
     }
 
@@ -1126,13 +1128,13 @@ impl App {
             return Ok(false);
         }
         if let Some(editor) = &self.ui.step_editor {
-            if editor.model_draft.is_none() {
+            if editor.model_picker.is_none() {
                 if let Some(step_key) = step_key(key) {
                     self.step_key(step_key)?;
                 }
             } else if key.code == KeyCode::Enter {
                 self.save_step_model()?;
-            } else if let Some(message) = step_model_message(key) {
+            } else if let Some(message) = model_picker_message(key) {
                 self.ui.update(message);
             }
             return Ok(false);
@@ -1730,11 +1732,6 @@ async fn event_loop(
                         app.ui.update(Message::RunTitleInput(character));
                     }
                 },
-                TerminalEvent::Paste(text) if !app.ui.help_open && app.ui.step_editor.as_ref().is_some_and(|editor| editor.model_draft.is_some()) => {
-                    for character in text.chars().filter(|character| !character.is_control()) {
-                        app.ui.update(Message::StepModelInput(character));
-                    }
-                },
                 TerminalEvent::Paste(text) if !app.ui.help_open && app.ui.reference_finder.is_some() => {
                     for character in text.chars().filter(|character| !character.is_control()) {
                         app.ui.update(Message::ReferenceFinderInput(character));
@@ -1990,7 +1987,7 @@ mod tests {
     }
 
     #[test]
-    fn step_popup_keys_choose_actions_and_the_model_line_treats_commands_as_text() {
+    fn step_popup_keys_choose_actions_and_the_model_list_moves_and_closes() {
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert_eq!(
             [
@@ -2013,21 +2010,24 @@ mod tests {
                 None,
             ]
         );
-        let mut model = Model::default();
-        model.update(Message::OpenStepEditor { selected: 0 });
-        model.update(Message::EditStepModel(String::new()));
-        assert!(!super::handle_help_key(&mut model, key(KeyCode::Char('?'))));
         assert_eq!(
             [
-                super::step_model_message(key(KeyCode::Char('q'))),
-                super::step_model_message(key(KeyCode::Backspace)),
-                super::step_model_message(key(KeyCode::Esc)),
-                super::step_model_message(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            ],
+                KeyCode::Up,
+                KeyCode::Char('k'),
+                KeyCode::Down,
+                KeyCode::Char('j'),
+                KeyCode::Esc,
+                KeyCode::Char('q'),
+                KeyCode::Char('x'),
+            ]
+            .map(|code| super::model_picker_message(key(code))),
             [
-                Some(Message::StepModelInput('q')),
-                Some(Message::StepModelBackspace),
-                Some(Message::CancelStepModel),
+                Some(Message::SelectPreviousModel),
+                Some(Message::SelectPreviousModel),
+                Some(Message::SelectNextModel),
+                Some(Message::SelectNextModel),
+                Some(Message::CloseModelPicker),
+                Some(Message::CloseModelPicker),
                 None,
             ]
         );

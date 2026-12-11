@@ -350,6 +350,7 @@ mod tests {
             resume_insert_at: Some(1),
             schema_args: vec!["--output-schema".into(), "{schema}".into()],
             discuss_args: vec![],
+            models: vec![],
             parser: "codex".into(),
         }
     }

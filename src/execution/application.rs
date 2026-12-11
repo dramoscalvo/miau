@@ -22,6 +22,9 @@ pub struct AgentConfig {
     pub schema_args: Vec<String>,
     #[serde(default)]
     pub discuss_args: Vec<String>,
+    /// Models offered in the step popup; empty offers the latest models of the parser's provider.
+    #[serde(default)]
+    pub models: Vec<String>,
     pub parser: String,
 }
 
@@ -32,6 +35,27 @@ impl AgentConfig {
             .windows(2)
             .find(|pair| pair[0] == "--model")
             .map(|pair| pair[1].as_str())
+    }
+
+    /// Models offered in the step popup. The configured model comes first when the list does
+    /// not name it, so that it can always be chosen again.
+    pub fn model_choices(&self) -> Vec<String> {
+        let mut choices = if self.models.is_empty() {
+            let latest: &[&str] = match self.parser.as_str() {
+                "claude" => &["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"],
+                "codex" => &["gpt-6.2-sol", "gpt-6.2-astra"],
+                _ => &[],
+            };
+            latest.iter().map(|model| (*model).to_owned()).collect()
+        } else {
+            self.models.clone()
+        };
+        if let Some(configured) = self.model()
+            && !choices.iter().any(|model| model == configured)
+        {
+            choices.insert(0, configured.to_owned());
+        }
+        choices
     }
 
     pub fn effort(&self) -> Option<&str> {
@@ -89,8 +113,33 @@ mod tests {
             resume_insert_at: None,
             schema_args: vec![],
             discuss_args: vec![],
+            models: vec![],
             parser: "codex".into(),
         }
+    }
+
+    #[test]
+    fn model_choices_offer_the_latest_models_of_the_provider() {
+        let mut claude = config(&["--model", "claude-opus-5-5"]);
+        claude.parser = "claude".into();
+        assert_eq!(
+            claude.model_choices(),
+            ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"]
+        );
+        assert_eq!(
+            config(&[]).model_choices(),
+            ["gpt-6.2-sol", "gpt-6.2-astra"]
+        );
+    }
+
+    #[test]
+    fn model_choices_put_a_configured_model_outside_the_list_first() {
+        let mut agent = config(&["--model", "opus"]);
+        agent.models = vec!["claude-fable-5-2".into()];
+        assert_eq!(agent.model_choices(), ["opus", "claude-fable-5-2"]);
+        agent.parser = "unknown".into();
+        agent.models.clear();
+        assert_eq!(agent.model_choices(), ["opus"]);
     }
 
     #[test]

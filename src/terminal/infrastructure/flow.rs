@@ -6,7 +6,9 @@ use super::pane;
 use crate::{
     execution::application::AgentConfig,
     runs::domain::{Node, NodeStatus, Run},
-    terminal::application::{DetailView, Focus, StepEditor, artifact_review, matching_run},
+    terminal::application::{
+        DetailView, Focus, ModelPicker, StepEditor, artifact_review, matching_run,
+    },
     workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
 };
 use chrono::{DateTime, Utc};
@@ -302,16 +304,62 @@ pub fn render_step_editor(
         list,
         &mut state,
     );
-    if let Some(draft) = &editor.model_draft {
-        let name = run
-            .nodes
-            .get(editor.selected)
-            .map_or("", |node| node.name.as_str());
-        let label = format!("Model for {name}: ");
-        render_line_editor(frame, footer, (&label, draft), "  Enter save · Esc cancel");
-    } else if let Some(error) = &editor.error {
+    if let Some(error) = &editor.error {
         frame.render_widget(Paragraph::new(error.as_str()).red(), footer);
     }
+    if let (Some(picker), Some(node)) = (&editor.model_picker, run.nodes.get(editor.selected)) {
+        let configured = agents.get(&node.agent).and_then(AgentConfig::model);
+        render_model_picker(frame, area, (&node.name, configured), picker);
+    }
+}
+
+/// List of models for the step `name`, centred over the step popup in `over`.
+fn render_model_picker(
+    frame: &mut Frame<'_>,
+    over: Rect,
+    (name, configured): (&str, Option<&str>),
+    picker: &ModelPicker,
+) {
+    const HINT: &str = " ↑↓ model · Enter choose · Esc cancel ";
+    let labels: Vec<String> = picker
+        .choices
+        .iter()
+        .map(|choice| {
+            if Some(choice.as_str()) == configured {
+                format!("{choice} (default)")
+            } else {
+                choice.clone()
+            }
+        })
+        .collect();
+    let widest = labels.iter().map(|label| label.width()).max().unwrap_or(0);
+    let width = u16::try_from((widest + 6).max(HINT.width() + 2))
+        .unwrap_or(u16::MAX)
+        .min(frame.area().width);
+    let height = u16::try_from(labels.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(2)
+        .min(frame.area().height);
+    let area = Rect::new(
+        over.x + over.width.saturating_sub(width) / 2,
+        over.y + over.height.saturating_sub(height) / 2,
+        width,
+        height,
+    )
+    .intersection(frame.area());
+    let title = format!(" Model · {name} ");
+    let block = pane::block(&title, true).title_bottom(HINT.dim().into_centered_line());
+    let inner = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    let mut state = ListState::default().with_selected(Some(picker.selected));
+    frame.render_stateful_widget(
+        List::new(labels)
+            .highlight_style(Style::default().reversed())
+            .highlight_symbol("> "),
+        inner,
+        &mut state,
+    );
 }
 
 fn step_row(
@@ -880,7 +928,7 @@ mod tests {
     use crate::{
         execution::application::AgentConfig,
         runs::domain::{ChannelEntry, Node, NodeStatus, Run},
-        terminal::application::{DetailView, Focus, Message, Model, StepEditor},
+        terminal::application::{DetailView, Focus, Message, Model, ModelPicker, StepEditor},
         workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
     };
     use chrono::{TimeZone, Utc};
@@ -975,6 +1023,7 @@ mod tests {
                 resume_insert_at: None,
                 schema_args: vec![],
                 discuss_args: vec![],
+                models: vec![],
                 parser: "codex".into(),
             },
         )])
@@ -1159,7 +1208,7 @@ mod tests {
         run.nodes[1].session_group = Some("review".into());
         let editor = StepEditor {
             selected: 1,
-            model_draft: None,
+            model_picker: None,
             error: Some("the step has started; only its model can change".into()),
         };
         let text = step_editor_text(&run, &editor);
@@ -1176,16 +1225,31 @@ mod tests {
     }
 
     #[test]
-    fn step_editor_shows_the_model_being_typed() {
+    fn step_editor_lists_the_models_and_marks_the_configured_one() {
         let run = run_with_status(NodeStatus::Pending);
+        let mut agents = agent_configs();
+        agents.get_mut("codex").unwrap().args = vec!["--model".into(), "gpt-6.2-sol".into()];
         let editor = StepEditor {
             selected: 1,
-            model_draft: Some("gpt-5".into()),
+            model_picker: Some(ModelPicker {
+                choices: vec!["gpt-6.2-sol".into(), "gpt-6.2-astra".into()],
+                selected: 1,
+            }),
             error: None,
         };
-        let text = step_editor_text(&run, &editor);
-        assert!(text.contains("Model for review: gpt-5"), "{text}");
-        assert!(text.contains("Enter save · Esc cancel"), "{text}");
+        let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
+        terminal
+            .draw(|frame| render_step_editor(frame, &run, &editor, &agents))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        for expected in [
+            "Model · review",
+            "gpt-6.2-sol (default)",
+            "> gpt-6.2-astra",
+            "Enter choose · Esc cancel",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in {text}");
+        }
     }
 
     #[test]

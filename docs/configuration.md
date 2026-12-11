@@ -46,6 +46,19 @@ The `--model` value is the default for every step. To use a different model for 
 [Using miau](usage.md). miau replaces the value after `--model` in `args`, or adds `--model <model>` before the prompt
 when `args` has no `--model`. The labels then show the model of the step.
 
+The step popup offers a list of models for each agent. Without a `models` key, the list contains the latest models of
+the provider of the `parser`: `claude-fable-5-2`, `claude-opus-5-5`, and `claude-sonnet-5-5` for `claude`, and
+`gpt-6.2-sol` and `gpt-6.2-astra` for `codex`. To offer other models or aliases, set `models` for the agent:
+
+```toml
+[claude]
+models = ["claude-fable-5-2", "opus", "sonnet"]
+```
+
+The `models` list replaces the built-in list. If the `--model` value in `args` is not in the list, miau shows it first,
+so that you can always return a step to the configured model. Update the built-in list in miau, or set `models`, when a
+provider releases new models.
+
 The bundled Claude allowlist permits project quality analysis in every task: `pnpm quality:local`,
 `pnpm coverage:unit`, `pnpm coverage:gate`, `pnpm crap`, `pnpm crap:coverage`, `pnpm crap:report`,
 `pnpm crap:check`, `pnpm dry`, `pnpm mutation`, and `pnpm mutation:changed`. These permissions also apply

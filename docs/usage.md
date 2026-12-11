@@ -22,8 +22,9 @@ waits for a decision, to open the step popup. It shows one row for each step, fo
 
 - `a` gives the step to the next agent in `agents.toml`. The step then uses the configured model of that agent in a new
   session.
-- `m` or Enter edits the model in the bottom line of the popup. Enter saves it and Esc discards it. A blank model, or
-  the model from `agents.toml`, returns the step to the configured model.
+- `m` or Enter opens the list of models for the agent of the step. Use Up/Down or `j`/`k` to select a model, Enter
+  to choose it, and Esc or `q` to close the list. The model from `agents.toml` shows `(default)`; choose it to return
+  the step to the configured model. See [Configuration](configuration.md) for the models in the list.
 - `s` changes the session: a new session, or `continues <step>` for each earlier session of the same agent.
 
 Esc closes the popup. miau saves each change to `state.json` immediately. A step can continue only a session of the

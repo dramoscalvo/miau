@@ -154,10 +154,23 @@ impl Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepEditor {
     pub selected: usize,
-    /// Model being typed for the selected step; `None` while not typing.
-    pub model_draft: Option<String>,
+    /// Models offered for the selected step; `None` while the list is closed.
+    pub model_picker: Option<ModelPicker>,
     /// Why the last change was refused.
     pub error: Option<String>,
+}
+
+/// List of models for one step, from which the operator chooses one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelPicker {
+    pub choices: Vec<String>,
+    pub selected: usize,
+}
+
+impl ModelPicker {
+    pub fn chosen(&self) -> Option<&str> {
+        self.choices.get(self.selected).map(String::as_str)
+    }
 }
 
 /// The choice after `current` in `choices`, wrapping to the first; the first if `current` is absent.
@@ -312,11 +325,14 @@ pub enum Message {
     SelectNextStep {
         last: usize,
     },
-    /// Start typing a model for the selected step from the model it uses now.
-    EditStepModel(String),
-    StepModelInput(char),
-    StepModelBackspace,
-    CancelStepModel,
+    /// Open the models for the selected step, with the model it uses now selected.
+    OpenModelPicker {
+        choices: Vec<String>,
+        current: Option<String>,
+    },
+    SelectPreviousModel,
+    SelectNextModel,
+    CloseModelPicker,
     StepEditorError(String),
     SelectLast {
         last: usize,
@@ -564,8 +580,8 @@ impl Model {
         Some(submission)
     }
 
-    fn step_model_draft_mut(&mut self) -> Option<&mut String> {
-        self.step_editor.as_mut()?.model_draft.as_mut()
+    fn model_picker_mut(&mut self) -> Option<&mut ModelPicker> {
+        self.step_editor.as_mut()?.model_picker.as_mut()
     }
 
     pub fn update(&mut self, message: Message) {
@@ -731,7 +747,7 @@ impl Model {
             Message::OpenStepEditor { selected } => {
                 self.step_editor = Some(StepEditor {
                     selected,
-                    model_draft: None,
+                    model_picker: None,
                     error: None,
                 });
             }
@@ -748,25 +764,30 @@ impl Model {
                     editor.error = None;
                 }
             }
-            Message::EditStepModel(model) => {
+            Message::OpenModelPicker { choices, current } => {
                 if let Some(editor) = self.step_editor.as_mut() {
-                    editor.model_draft = Some(model);
+                    let selected = choices
+                        .iter()
+                        .position(|choice| Some(choice) == current.as_ref())
+                        .unwrap_or(0);
+                    editor.model_picker = Some(ModelPicker { choices, selected });
                     editor.error = None;
                 }
             }
-            Message::StepModelInput(character) => {
-                if let Some(draft) = self.step_model_draft_mut() {
-                    draft.push(character);
+            Message::SelectPreviousModel => {
+                if let Some(picker) = self.model_picker_mut() {
+                    picker.selected = picker.selected.saturating_sub(1);
                 }
             }
-            Message::StepModelBackspace => {
-                if let Some(draft) = self.step_model_draft_mut() {
-                    draft.pop();
+            Message::SelectNextModel => {
+                if let Some(picker) = self.model_picker_mut() {
+                    let last = picker.choices.len().saturating_sub(1);
+                    picker.selected = (picker.selected + 1).min(last);
                 }
             }
-            Message::CancelStepModel => {
+            Message::CloseModelPicker => {
                 if let Some(editor) = self.step_editor.as_mut() {
-                    editor.model_draft = None;
+                    editor.model_picker = None;
                 }
             }
             Message::StepEditorError(error) => {
@@ -1318,31 +1339,54 @@ mod tests {
     }
 
     #[test]
-    fn step_editor_selects_steps_and_types_a_model() {
+    fn step_editor_selects_steps_and_picks_a_model_from_a_list() {
         let mut model = Model::default();
         model.update(Message::OpenStepEditor { selected: 1 });
         model.update(Message::SelectNextStep { last: 1 });
         model.update(Message::StepEditorError("refused".into()));
         model.update(Message::SelectPreviousStep);
-        model.update(Message::EditStepModel("claude-opus-5-5".into()));
-        for _ in "opus-5-5".chars() {
-            model.update(Message::StepModelBackspace);
-        }
-        for character in "fable-5-2".chars() {
-            model.update(Message::StepModelInput(character));
-        }
+        let choices = vec!["claude-fable-5-2".to_owned(), "claude-opus-5-5".to_owned()];
+        model.update(Message::OpenModelPicker {
+            choices: choices.clone(),
+            current: Some("claude-opus-5-5".into()),
+        });
+        let picker = |model: &Model| {
+            model
+                .step_editor
+                .as_ref()
+                .and_then(|e| e.model_picker.clone())
+        };
+        assert_eq!(
+            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            Some("claude-opus-5-5")
+        );
+        model.update(Message::SelectNextModel);
+        assert_eq!(
+            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            Some("claude-opus-5-5")
+        );
+        model.update(Message::SelectPreviousModel);
+        model.update(Message::SelectPreviousModel);
         assert_eq!(
             model.step_editor,
             Some(super::StepEditor {
                 selected: 0,
-                model_draft: Some("claude-fable-5-2".into()),
+                model_picker: Some(super::ModelPicker {
+                    choices: choices.clone(),
+                    selected: 0,
+                }),
                 error: None,
             })
         );
-        model.update(Message::CancelStepModel);
+        model.update(Message::CloseModelPicker);
+        assert_eq!(picker(&model), None);
+        model.update(Message::OpenModelPicker {
+            choices,
+            current: Some("unknown".into()),
+        });
         assert_eq!(
-            model.step_editor.as_ref().map(|editor| &editor.model_draft),
-            Some(&None)
+            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            Some("claude-fable-5-2")
         );
         model.update(Message::CloseStepEditor);
         assert_eq!(model.step_editor, None);
