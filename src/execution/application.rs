@@ -57,6 +57,8 @@ pub struct Request {
     pub cwd: PathBuf,
     pub resume: Option<String>,
     pub schema: Option<PathBuf>,
+    /// Model chosen for this run, which replaces the model in the configured arguments.
+    pub model: Option<String>,
     /// Extra environment variables for the started process.
     pub env: Vec<(String, String)>,
 }

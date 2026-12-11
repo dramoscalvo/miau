@@ -150,6 +150,25 @@ impl Focus {
     }
 }
 
+/// Popup that shows the agent, model, and session of each step of one run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepEditor {
+    pub selected: usize,
+    /// Model being typed for the selected step; `None` while not typing.
+    pub model_draft: Option<String>,
+    /// Why the last change was refused.
+    pub error: Option<String>,
+}
+
+/// The choice after `current` in `choices`, wrapping to the first; the first if `current` is absent.
+pub fn next_choice<T: PartialEq + Clone>(choices: &[T], current: &T) -> Option<T> {
+    let next = choices
+        .iter()
+        .position(|choice| choice == current)
+        .map_or(0, |index| (index + 1) % choices.len());
+    choices.get(next).cloned()
+}
+
 #[derive(Debug, Clone)]
 pub struct Model {
     pub diagram: diagram::Diagram,
@@ -167,6 +186,8 @@ pub struct Model {
     pub run_id_query: String,
     /// Title being typed for the selected run; `None` while not renaming.
     pub run_title_draft: Option<String>,
+    /// Steps of the selected or open run; `None` while the popup is closed.
+    pub step_editor: Option<StepEditor>,
     pub viewed_node: usize,
     pub flow_scroll: u16,
     pub channel_scroll: u16,
@@ -205,6 +226,7 @@ impl Default for Model {
             selected: 0,
             run_id_query: String::new(),
             run_title_draft: None,
+            step_editor: None,
             viewed_node: 0,
             flow_scroll: 0,
             channel_scroll: 0,
@@ -282,6 +304,20 @@ pub enum Message {
     RunTitleInput(char),
     RunTitleBackspace,
     CancelRunTitle,
+    OpenStepEditor {
+        selected: usize,
+    },
+    CloseStepEditor,
+    SelectPreviousStep,
+    SelectNextStep {
+        last: usize,
+    },
+    /// Start typing a model for the selected step from the model it uses now.
+    EditStepModel(String),
+    StepModelInput(char),
+    StepModelBackspace,
+    CancelStepModel,
+    StepEditorError(String),
     SelectLast {
         last: usize,
     },
@@ -528,6 +564,10 @@ impl Model {
         Some(submission)
     }
 
+    fn step_model_draft_mut(&mut self) -> Option<&mut String> {
+        self.step_editor.as_mut()?.model_draft.as_mut()
+    }
+
     pub fn update(&mut self, message: Message) {
         match message {
             Message::ToggleReferences => self.references_open = !self.references_open,
@@ -688,6 +728,52 @@ impl Model {
                 }
             }
             Message::CancelRunTitle => self.run_title_draft = None,
+            Message::OpenStepEditor { selected } => {
+                self.step_editor = Some(StepEditor {
+                    selected,
+                    model_draft: None,
+                    error: None,
+                });
+            }
+            Message::CloseStepEditor => self.step_editor = None,
+            Message::SelectPreviousStep => {
+                if let Some(editor) = self.step_editor.as_mut() {
+                    editor.selected = editor.selected.saturating_sub(1);
+                    editor.error = None;
+                }
+            }
+            Message::SelectNextStep { last } => {
+                if let Some(editor) = self.step_editor.as_mut() {
+                    editor.selected = (editor.selected + 1).min(last);
+                    editor.error = None;
+                }
+            }
+            Message::EditStepModel(model) => {
+                if let Some(editor) = self.step_editor.as_mut() {
+                    editor.model_draft = Some(model);
+                    editor.error = None;
+                }
+            }
+            Message::StepModelInput(character) => {
+                if let Some(draft) = self.step_model_draft_mut() {
+                    draft.push(character);
+                }
+            }
+            Message::StepModelBackspace => {
+                if let Some(draft) = self.step_model_draft_mut() {
+                    draft.pop();
+                }
+            }
+            Message::CancelStepModel => {
+                if let Some(editor) = self.step_editor.as_mut() {
+                    editor.model_draft = None;
+                }
+            }
+            Message::StepEditorError(error) => {
+                if let Some(editor) = self.step_editor.as_mut() {
+                    editor.error = Some(error);
+                }
+            }
             Message::SelectLast { last } => self.selected = last,
             Message::SelectPageUp => self.selected = self.selected.saturating_sub(RUN_PAGE),
             Message::SelectPageDown { last } => {
@@ -1229,6 +1315,46 @@ mod tests {
         assert_eq!(model.run_title_draft, None);
         model.update(Message::EditRunTitle(None));
         assert_eq!(model.run_title_draft.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn step_editor_selects_steps_and_types_a_model() {
+        let mut model = Model::default();
+        model.update(Message::OpenStepEditor { selected: 1 });
+        model.update(Message::SelectNextStep { last: 1 });
+        model.update(Message::StepEditorError("refused".into()));
+        model.update(Message::SelectPreviousStep);
+        model.update(Message::EditStepModel("claude-opus-5-5".into()));
+        for _ in "opus-5-5".chars() {
+            model.update(Message::StepModelBackspace);
+        }
+        for character in "fable-5-2".chars() {
+            model.update(Message::StepModelInput(character));
+        }
+        assert_eq!(
+            model.step_editor,
+            Some(super::StepEditor {
+                selected: 0,
+                model_draft: Some("claude-fable-5-2".into()),
+                error: None,
+            })
+        );
+        model.update(Message::CancelStepModel);
+        assert_eq!(
+            model.step_editor.as_ref().map(|editor| &editor.model_draft),
+            Some(&None)
+        );
+        model.update(Message::CloseStepEditor);
+        assert_eq!(model.step_editor, None);
+    }
+
+    #[test]
+    fn next_choice_wraps_and_starts_from_the_first_unknown_value() {
+        let choices = [None, Some(0), Some(2)];
+        assert_eq!(super::next_choice(&choices, &None), Some(Some(0)));
+        assert_eq!(super::next_choice(&choices, &Some(2)), Some(None));
+        assert_eq!(super::next_choice(&choices, &Some(1)), Some(None));
+        assert_eq!(super::next_choice::<u8>(&[], &0), None);
     }
 
     #[test]

@@ -42,6 +42,10 @@ This is the requested model from the loaded configuration, including aliases suc
 version confirmed by the provider or a historical record of earlier attempts. Restart miau after changing the file.
 When no explicit model is configured, the label shows only the agent and any configured effort.
 
+The `--model` value is the default for every step. To use a different model for one step of a run, press `m`; see
+[Using miau](usage.md). miau replaces the value after `--model` in `args`, or adds `--model <model>` before the prompt
+when `args` has no `--model`. The labels then show the model of the step.
+
 The bundled Claude allowlist permits project quality analysis in every task: `pnpm quality:local`,
 `pnpm coverage:unit`, `pnpm coverage:gate`, `pnpm crap`, `pnpm crap:coverage`, `pnpm crap:report`,
 `pnpm crap:check`, `pnpm dry`, `pnpm mutation`, and `pnpm mutation:changed`. These permissions also apply
@@ -131,6 +135,9 @@ the same group and the same configured agent. Nodes without it start a fresh ses
 resumes that node's own session. The default workflow gives each agent one session: Claude's `delivery` session
 carries planning into implementation, and Codex's `assurance` session carries critique into review. The authoring and
 checking agents stay separate, so review is never done by the agent that wrote the code.
+
+New runs copy the agent and `session_group` of each node. The step popup (`m`) changes them for one run only; see
+[Using miau](usage.md). It does not change `workflow.toml`.
 
 Session reuse avoids some repeated repository discovery and can improve prompt cache hits, but it does not make the
 earlier transcript free: that history still occupies context and may be reprocessed after cache expiry or CLI changes.

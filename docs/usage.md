@@ -16,6 +16,22 @@ leading `#` characters and limited to 80 columns. Press `t` on the run list to s
 the bottom bar; Enter saves it to `state.json`, Esc discards the change, and saving a blank title removes it. Runs
 created before titles existed stay untitled until you name them with `t`.
 
+Each run can also set the agent, model, and session of each step. Press `m` on the run list, or in an open run that
+waits for a decision, to open the step popup. It shows one row for each step, for example
+`implement  claude · claude-fable-5-2 · new session`. Use Up/Down or `j`/`k` to select a step, then:
+
+- `a` gives the step to the next agent in `agents.toml`. The step then uses the configured model of that agent in a new
+  session.
+- `m` or Enter edits the model in the bottom line of the popup. Enter saves it and Esc discards it. A blank model, or
+  the model from `agents.toml`, returns the step to the configured model.
+- `s` changes the session: a new session, or `continues <step>` for each earlier session of the same agent.
+
+Esc closes the popup. miau saves each change to `state.json` immediately. A step can continue only a session of the
+same agent, so the default `plan` and `implement` steps share a session until you give `implement` a new session or
+another agent. After a step starts, only its model can change, because its session belongs to its agent. A new model
+applies when the step starts again, also when it resumes its session. Discussions (`d`) use `discuss_args` without a
+model. miau does not check model names; the agent CLI reports a model that it does not know.
+
 The bottom bar shows the main actions for the current screen. Press `?` to open the full shortcut popup, or `F1`
 while typing in a prompt. Scroll help with Up/Down or Page Up/Page Down; `Esc`, `?`, or `F1` closes it. Help leaves
 your current screen and draft intact, and workflow action keys are inactive until you close it. miau does not

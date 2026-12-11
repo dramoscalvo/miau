@@ -166,6 +166,7 @@ fn diagram_disk_reload_and_source_selection_preserve_persisted_run() {
             attempts: 1,
             command: None,
             skip_if_no_python_changes: false,
+            model: None,
         }],
     };
     app.repository.save(&run).unwrap();

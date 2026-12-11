@@ -49,6 +49,7 @@ fn critique_questions_from_both_providers_reach_answer_fields_and_revision_feedb
                 attempts: 1,
                 command: None,
                 skip_if_no_python_changes: false,
+                model: None,
             }],
         };
         for event in fixture.lines().filter_map(|line| adapter.parse_line(line)) {

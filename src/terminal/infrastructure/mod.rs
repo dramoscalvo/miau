@@ -24,13 +24,13 @@ use crate::{
     },
     runs::{
         application::{ArtifactRepository, RunRepository, diagram_notes::Notes},
-        domain::{Decision, Node, NodeStatus, Run},
+        domain::{Decision, Node, NodeStatus, Run, StepChangeError},
         infrastructure::FileRepository,
     },
     terminal::application::{
         Action, DetailView, Message, Mode, Model, PromptEditMode, PromptKind, PromptOperator,
         PromptPendingCommand, PromptTextObject, PromptWordStyle, SubmittedPrompt, artifact_review,
-        diagram::SourceRepository, matching_run,
+        diagram::SourceRepository, matching_run, next_choice,
         reference_finder::entries as reference_finder_entries,
     },
     workflow::{
@@ -105,6 +105,10 @@ fn handle_help_key(ui: &mut Model, key: KeyEvent) -> bool {
     }
     let typing = ui.reference_finder.is_some()
         || ui.run_title_draft.is_some()
+        || ui
+            .step_editor
+            .as_ref()
+            .is_some_and(|editor| editor.model_draft.is_some())
         || matches!(ui.mode, Mode::Prompt(_))
             && (ui.prompt_edit_mode == PromptEditMode::Insert
                 || ui.mode == Mode::Prompt(PromptKind::Answer));
@@ -144,6 +148,47 @@ fn run_title_message(key: KeyEvent) -> Option<Message> {
         KeyCode::Char(character) if !modified => Some(Message::RunTitleInput(character)),
         _ => None,
     }
+}
+
+/// What a key does in the step popup while no model is being typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepKey {
+    Close,
+    Previous,
+    Next,
+    Agent,
+    Model,
+    Session,
+}
+
+fn step_key(key: KeyEvent) -> Option<StepKey> {
+    match key.code {
+        KeyCode::Esc | KeyCode::Char('q') => Some(StepKey::Close),
+        KeyCode::Up | KeyCode::Char('k') => Some(StepKey::Previous),
+        KeyCode::Down | KeyCode::Char('j') => Some(StepKey::Next),
+        KeyCode::Char('a') => Some(StepKey::Agent),
+        KeyCode::Char('m') | KeyCode::Enter => Some(StepKey::Model),
+        KeyCode::Char('s') => Some(StepKey::Session),
+        _ => None,
+    }
+}
+
+/// Keys for the model line of the step popup; Enter is handled by the caller.
+fn step_model_message(key: KeyEvent) -> Option<Message> {
+    let modified = key
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Esc => Some(Message::CancelStepModel),
+        KeyCode::Backspace => Some(Message::StepModelBackspace),
+        KeyCode::Char(character) if !modified => Some(Message::StepModelInput(character)),
+        _ => None,
+    }
+}
+
+/// The step popup opens from the run list or from an open run waiting for a decision.
+fn opens_step_editor(code: KeyCode, mode: &Mode) -> bool {
+    code == KeyCode::Char('m') && matches!(mode, Mode::RunList | Mode::Gate)
 }
 
 fn opens_reference_finder(code: KeyCode, mode: &Mode) -> bool {
@@ -426,6 +471,7 @@ impl App {
                 attempts: 0,
                 command: n.command.clone(),
                 skip_if_no_python_changes: n.skip_if_no_python_changes,
+                model: None,
             })
             .collect();
         let run = Run {
@@ -457,6 +503,120 @@ impl App {
         self.repository.save(&run)?;
         *listed = run;
         Ok(())
+    }
+
+    /// The run whose steps the step popup shows: the selected run on the run list, else the open run.
+    fn step_run(&self) -> Option<&Run> {
+        if matches!(self.ui.mode, Mode::RunList) {
+            self.runs.get(self.ui.selected)
+        } else {
+            self.run.as_ref()
+        }
+    }
+
+    fn selected_step(&self) -> Option<(&Run, usize)> {
+        let editor = self.ui.step_editor.as_ref()?;
+        let run = self.step_run()?;
+        (editor.selected < run.nodes.len()).then_some((run, editor.selected))
+    }
+
+    fn open_step_editor(&mut self) {
+        let Some(run) = self.step_run().filter(|run| !run.nodes.is_empty()) else {
+            return;
+        };
+        let selected = run.cursor.min(run.nodes.len() - 1);
+        self.ui.update(Message::OpenStepEditor { selected });
+    }
+
+    /// Apply `change` to the stored run and show the result in the run list and the open run.
+    /// A refused change leaves the run as it is and shows why in the popup.
+    fn change_step(
+        &mut self,
+        change: impl FnOnce(&mut Run) -> Result<(), StepChangeError>,
+    ) -> Result<()> {
+        let Some(id) = self.step_run().map(|run| run.id.clone()) else {
+            return Ok(());
+        };
+        let mut run = self.repository.load(&id)?;
+        if let Err(error) = change(&mut run) {
+            self.ui.update(Message::StepEditorError(error.to_string()));
+            return Ok(());
+        }
+        self.repository.save(&run)?;
+        if let Some(listed) = self.runs.iter_mut().find(|listed| listed.id == id) {
+            *listed = run.clone();
+        }
+        if self.run.as_ref().is_some_and(|open| open.id == id) {
+            self.run = Some(run);
+        }
+        Ok(())
+    }
+
+    fn step_key(&mut self, key: StepKey) -> Result<()> {
+        let Some((run, step)) = self.selected_step() else {
+            self.ui.update(Message::CloseStepEditor);
+            return Ok(());
+        };
+        let node = &run.nodes[step];
+        match key {
+            StepKey::Close => self.ui.update(Message::CloseStepEditor),
+            StepKey::Previous => self.ui.update(Message::SelectPreviousStep),
+            StepKey::Next => {
+                let last = run.nodes.len() - 1;
+                self.ui.update(Message::SelectNextStep { last });
+            }
+            StepKey::Agent => {
+                let mut agents: Vec<_> = self.agents.keys().cloned().collect();
+                agents.sort();
+                if let Some(agent) = next_choice(&agents, &node.agent) {
+                    self.change_step(|run| run.choose_step_agent(step, &agent))?;
+                }
+            }
+            StepKey::Model if node.command.is_some() => {
+                self.ui.update(Message::StepEditorError(
+                    StepChangeError::Command.to_string(),
+                ));
+            }
+            StepKey::Model => {
+                let model = node
+                    .model
+                    .as_deref()
+                    .or_else(|| self.agents.get(&node.agent).and_then(AgentConfig::model))
+                    .unwrap_or_default()
+                    .to_owned();
+                self.ui.update(Message::EditStepModel(model));
+            }
+            StepKey::Session => {
+                let choices: Vec<_> = std::iter::once(None)
+                    .chain(run.session_choices(step).into_iter().map(Some))
+                    .collect();
+                if let Some(from) = next_choice(&choices, &run.session_source(step)) {
+                    self.change_step(|run| run.continue_session(step, from))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn save_step_model(&mut self) -> Result<()> {
+        let Some((run, step)) = self.selected_step() else {
+            return Ok(());
+        };
+        let configured = self
+            .agents
+            .get(&run.nodes[step].agent)
+            .and_then(AgentConfig::model)
+            .map(str::to_owned);
+        let Some(model) = self
+            .ui
+            .step_editor
+            .as_ref()
+            .and_then(|editor| editor.model_draft.clone())
+        else {
+            return Ok(());
+        };
+        self.ui.update(Message::CancelStepModel);
+        self.change_step(|run| run.choose_step_model(step, &model, configured.as_deref()))
     }
 
     fn open_selected(&mut self) -> Result<()> {
@@ -800,6 +960,7 @@ impl App {
             cwd: run.project.clone(),
             resume,
             schema: None,
+            model: node.model.clone(),
             env: vec![],
         };
         let raw_log = self
@@ -964,6 +1125,18 @@ impl App {
             }
             return Ok(false);
         }
+        if let Some(editor) = &self.ui.step_editor {
+            if editor.model_draft.is_none() {
+                if let Some(step_key) = step_key(key) {
+                    self.step_key(step_key)?;
+                }
+            } else if key.code == KeyCode::Enter {
+                self.save_step_model()?;
+            } else if let Some(message) = step_model_message(key) {
+                self.ui.update(message);
+            }
+            return Ok(false);
+        }
         let code = key.code;
         match &self.ui.mode {
             Mode::Confirm(action) => {
@@ -1061,6 +1234,11 @@ impl App {
         }
         if code == KeyCode::Char('f') && can_finish(self.run.as_ref(), &self.ui.mode) {
             self.ui.mode = Mode::Confirm(Action::Finish);
+            return Ok(false);
+        }
+        if opens_step_editor(code, &self.ui.mode) {
+            self.ui.update(Message::ClearRunIdQuery);
+            self.open_step_editor();
             return Ok(false);
         }
         if matches!(self.ui.mode, Mode::RunList) {
@@ -1552,6 +1730,11 @@ async fn event_loop(
                         app.ui.update(Message::RunTitleInput(character));
                     }
                 },
+                TerminalEvent::Paste(text) if !app.ui.help_open && app.ui.step_editor.as_ref().is_some_and(|editor| editor.model_draft.is_some()) => {
+                    for character in text.chars().filter(|character| !character.is_control()) {
+                        app.ui.update(Message::StepModelInput(character));
+                    }
+                },
                 TerminalEvent::Paste(text) if !app.ui.help_open && app.ui.reference_finder.is_some() => {
                     for character in text.chars().filter(|character| !character.is_control()) {
                         app.ui.update(Message::ReferenceFinderInput(character));
@@ -1701,6 +1884,11 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
     {
         flow::render_run_title_editor(frame, areas.help, draft);
     }
+    if let Some(editor) = &app.ui.step_editor
+        && let Some(run) = app.step_run()
+    {
+        flow::render_step_editor(frame, run, editor, &app.agents);
+    }
     if let Some(finder) = &app.ui.reference_finder {
         reference_finder::render(frame, finder);
     }
@@ -1798,6 +1986,64 @@ mod tests {
                 Some(Message::CancelRunTitle),
                 None,
             ]
+        );
+    }
+
+    #[test]
+    fn step_popup_keys_choose_actions_and_the_model_line_treats_commands_as_text() {
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(
+            [
+                KeyCode::Esc,
+                KeyCode::Char('k'),
+                KeyCode::Down,
+                KeyCode::Char('a'),
+                KeyCode::Enter,
+                KeyCode::Char('s'),
+                KeyCode::Char('x'),
+            ]
+            .map(|code| super::step_key(key(code))),
+            [
+                Some(super::StepKey::Close),
+                Some(super::StepKey::Previous),
+                Some(super::StepKey::Next),
+                Some(super::StepKey::Agent),
+                Some(super::StepKey::Model),
+                Some(super::StepKey::Session),
+                None,
+            ]
+        );
+        let mut model = Model::default();
+        model.update(Message::OpenStepEditor { selected: 0 });
+        model.update(Message::EditStepModel(String::new()));
+        assert!(!super::handle_help_key(&mut model, key(KeyCode::Char('?'))));
+        assert_eq!(
+            [
+                super::step_model_message(key(KeyCode::Char('q'))),
+                super::step_model_message(key(KeyCode::Backspace)),
+                super::step_model_message(key(KeyCode::Esc)),
+                super::step_model_message(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            ],
+            [
+                Some(Message::StepModelInput('q')),
+                Some(Message::StepModelBackspace),
+                Some(Message::CancelStepModel),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn m_opens_the_step_popup_on_the_run_list_and_at_a_decision() {
+        assert_eq!(
+            [
+                Mode::RunList,
+                Mode::Gate,
+                Mode::Streaming,
+                Mode::Prompt(PromptKind::Initial),
+            ]
+            .map(|mode| super::opens_step_editor(KeyCode::Char('m'), &mode)),
+            [true, true, false, false]
         );
     }
 
@@ -2256,6 +2502,7 @@ mod tests {
             attempts: u32::from(status != NodeStatus::Pending),
             command: None,
             skip_if_no_python_changes: false,
+            model: None,
         }
     }
 }

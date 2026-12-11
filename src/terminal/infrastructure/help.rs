@@ -102,7 +102,14 @@ fn gate_text(
     if can_finish {
         commands.push("f finish");
     }
-    commands.extend(["←/→ agents", "b runs", "tab pane", "! shell", "q quit"]);
+    commands.extend([
+        "←/→ agents",
+        "m steps",
+        "b runs",
+        "tab pane",
+        "! shell",
+        "q quit",
+    ]);
     commands.join(" · ")
 }
 
@@ -234,7 +241,7 @@ fn all_hints(view: &HelpView<'_>) -> String {
     }
     let mut hints = match view.mode {
         Mode::RunList => {
-            "↑↓/j/k select run · g/G first/last · PgUp/PgDn page · type ID then enter open · t title · n new · ! shell · q quit"
+            "↑↓/j/k select run · g/G first/last · PgUp/PgDn page · type ID then enter open · t title · m steps · n new · ! shell · q quit"
                 .into()
         }
         Mode::Streaming => {
@@ -498,7 +505,7 @@ mod tests {
     fn pending_current_agent_advertises_prompt_before_start() {
         assert_eq!(
             gate_text(Some(NodeStatus::Pending), true, true, false, true),
-            "p prompt · s start · f finish · ←/→ agents · b runs · tab pane · ! shell · q quit"
+            "p prompt · s start · f finish · ←/→ agents · m steps · b runs · tab pane · ! shell · q quit"
         );
     }
 
@@ -506,7 +513,7 @@ mod tests {
     fn completed_gate_advertises_only_decision_commands() {
         assert_eq!(
             gate_text(Some(NodeStatus::Done), true, true, true, true),
-            "a approve & continue · r request changes · d discuss with agent · e edit artifact · f finish · ←/→ agents · b runs · tab pane · ! shell · q quit"
+            "a approve & continue · r request changes · d discuss with agent · e edit artifact · f finish · ←/→ agents · m steps · b runs · tab pane · ! shell · q quit"
         );
     }
 
@@ -514,7 +521,7 @@ mod tests {
     fn completed_historical_agent_advertises_follow_up_without_approval() {
         assert_eq!(
             gate_text(Some(NodeStatus::Done), false, true, true, true),
-            "r request changes · d discuss with agent · f finish · ←/→ agents · b runs · tab pane · ! shell · q quit"
+            "r request changes · d discuss with agent · f finish · ←/→ agents · m steps · b runs · tab pane · ! shell · q quit"
         );
     }
 
@@ -533,7 +540,7 @@ mod tests {
     fn command_nodes_do_not_advertise_agent_prompting() {
         assert_eq!(
             gate_text(Some(NodeStatus::Done), false, false, false, false),
-            "←/→ agents · b runs · tab pane · ! shell · q quit"
+            "←/→ agents · m steps · b runs · tab pane · ! shell · q quit"
         );
     }
 

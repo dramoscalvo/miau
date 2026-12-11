@@ -358,6 +358,7 @@ async fn debug_run(
         attempts: 1,
         command: None,
         skip_if_no_python_changes: false,
+        model: None,
     };
     let mut run = Run {
         id: args.id.clone(),
@@ -382,6 +383,7 @@ async fn debug_run(
             cwd: args.cwd,
             resume: None,
             schema: args.schema,
+            model: None,
             env: vec![],
         },
         &log,

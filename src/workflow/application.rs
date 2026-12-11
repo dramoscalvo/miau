@@ -390,6 +390,7 @@ mod tests {
                     attempts: 1,
                     command: None,
                     skip_if_no_python_changes: false,
+                    model: None,
                 },
                 Node {
                     name: "critique".into(),
@@ -403,6 +404,7 @@ mod tests {
                     attempts: 0,
                     command: None,
                     skip_if_no_python_changes: false,
+                    model: None,
                 },
             ],
         }
@@ -740,6 +742,7 @@ mod tests {
             attempts: 0,
             command: None,
             skip_if_no_python_changes: false,
+            model: None,
         });
         let orchestrator = Orchestrator::new(repo, root.join("roles"));
         orchestrator
@@ -861,6 +864,7 @@ mod tests {
             attempts: 0,
             command: None,
             skip_if_no_python_changes: false,
+            model: None,
         });
 
         Orchestrator::new(repo, root.join("roles"))

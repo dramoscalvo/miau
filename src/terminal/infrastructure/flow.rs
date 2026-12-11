@@ -6,7 +6,7 @@ use super::pane;
 use crate::{
     execution::application::AgentConfig,
     runs::domain::{Node, NodeStatus, Run},
-    terminal::application::{DetailView, Focus, artifact_review, matching_run},
+    terminal::application::{DetailView, Focus, StepEditor, artifact_review, matching_run},
     workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
 };
 use chrono::{DateTime, Utc};
@@ -15,7 +15,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Style, Stylize},
     text::{Line, Span},
-    widgets::{List, ListItem, ListState, Paragraph, Wrap},
+    widgets::{Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -120,9 +120,16 @@ fn completed_nodes(run: &Run) -> usize {
         .count()
 }
 
+/// The model a step uses: its own choice, else the configured model of its agent.
+fn step_model<'a>(node: &'a Node, agents: &'a HashMap<String, AgentConfig>) -> Option<&'a str> {
+    node.model
+        .as_deref()
+        .or_else(|| agents.get(&node.agent).and_then(AgentConfig::model))
+}
+
 fn node_agent_label(node: &Node, agents: &HashMap<String, AgentConfig>) -> String {
     let mut label = format!("{} · {}", node.name, node.agent);
-    if let Some(model) = agents.get(&node.agent).and_then(AgentConfig::model) {
+    if let Some(model) = step_model(node, agents) {
         label.push_str(&format!(" · {model}"));
     }
     match agents.get(&node.agent).and_then(AgentConfig::effort) {
@@ -236,21 +243,119 @@ pub fn render_runs(
 
 /// One-line editor for the selected run's title, drawn over the bottom bar.
 pub fn render_run_title_editor(frame: &mut Frame<'_>, area: Rect, draft: &str) {
-    const LABEL: &str = "Title: ";
-    const HINT: &str = "  Enter save · Esc cancel";
+    render_line_editor(frame, area, ("Title: ", draft), "  Enter save · Esc cancel");
+}
+
+/// Popup with the agent, model, and session of each step of `run`.
+pub fn render_step_editor(
+    frame: &mut Frame<'_>,
+    run: &Run,
+    editor: &StepEditor,
+    agents: &HashMap<String, AgentConfig>,
+) {
+    let screen = frame.area();
+    let width = screen.width.min(96);
+    let rows = u16::try_from(run.nodes.len()).unwrap_or(u16::MAX);
+    let height = rows
+        .saturating_add(4)
+        .min(screen.height.saturating_sub(2))
+        .max(3);
+    let area = Rect::new(
+        screen.x + (screen.width - width) / 2,
+        screen.y + (screen.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    );
+    let title = format!(" Steps · run {} ", run.id);
+    let block = pane::block(&title, true).title_bottom(
+        " ↑↓ step · a agent · m model · s session · Esc close "
+            .dim()
+            .into_centered_line(),
+    );
+    let inner = block.inner(area);
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
+    let [list, footer] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+    let name_width = run
+        .nodes
+        .iter()
+        .map(|node| node.name.width())
+        .max()
+        .unwrap_or(0);
+    let items: Vec<_> = run
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            ListItem::new(step_row(run, index, name_width, agents)).style(if node.has_started() {
+                Style::default().dim()
+            } else {
+                Style::default()
+            })
+        })
+        .collect();
+    let mut state = ListState::default().with_selected(Some(editor.selected));
+    frame.render_stateful_widget(
+        List::new(items)
+            .highlight_style(Style::default().reversed())
+            .highlight_symbol("> "),
+        list,
+        &mut state,
+    );
+    if let Some(draft) = &editor.model_draft {
+        let name = run
+            .nodes
+            .get(editor.selected)
+            .map_or("", |node| node.name.as_str());
+        let label = format!("Model for {name}: ");
+        render_line_editor(frame, footer, (&label, draft), "  Enter save · Esc cancel");
+    } else if let Some(error) = &editor.error {
+        frame.render_widget(Paragraph::new(error.as_str()).red(), footer);
+    }
+}
+
+fn step_row(
+    run: &Run,
+    index: usize,
+    name_width: usize,
+    agents: &HashMap<String, AgentConfig>,
+) -> Line<'static> {
+    let node = &run.nodes[index];
+    let name = format!(
+        "{}{}  ",
+        node.name,
+        " ".repeat(name_width - node.name.width())
+    );
+    if node.command.is_some() {
+        return Line::from(vec![Span::from(name).bold(), "command".dark_gray()]);
+    }
+    let mut parts = vec![node.agent.clone()];
+    parts.extend(step_model(node, agents).map(str::to_owned));
+    parts.push(run.session_source(index).map_or_else(
+        || "new session".to_owned(),
+        |source| format!("continues {}", run.nodes[source].name),
+    ));
+    if node.has_started() {
+        parts.push("started".into());
+    }
+    Line::from(vec![Span::from(name).bold(), Span::from(parts.join(" · "))])
+}
+
+/// Draw `label` and the end of `text` that fits before `hint`, with the cursor after the text.
+fn render_line_editor(frame: &mut Frame<'_>, area: Rect, (label, text): (&str, &str), hint: &str) {
     let room = usize::from(area.width)
-        .saturating_sub(LABEL.width() + HINT.width() + 1)
+        .saturating_sub(label.width() + hint.width() + 1)
         .max(1);
-    let visible = tail_by_width(draft, room);
+    let visible = tail_by_width(text, room);
     let cursor = area
         .x
-        .saturating_add(u16::try_from(LABEL.width() + visible.width()).unwrap_or(u16::MAX));
+        .saturating_add(u16::try_from(label.width() + visible.width()).unwrap_or(u16::MAX));
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            LABEL.cyan().bold(),
+            label.to_owned().cyan().bold(),
             Span::from(visible),
             Span::from(" "),
-            HINT.dark_gray(),
+            hint.to_owned().dark_gray(),
         ])),
         area,
     );
@@ -769,13 +874,13 @@ fn streaming_scroll(text: &str, area: Rect) -> u16 {
 mod tests {
     use super::{
         FlowView, RunSelection, WorkingTreeView, detail_title, node_status_label, render,
-        render_run_summary, render_run_title_editor, render_runs, render_working_tree,
-        streaming_scroll,
+        render_run_summary, render_run_title_editor, render_runs, render_step_editor,
+        render_working_tree, streaming_scroll,
     };
     use crate::{
         execution::application::AgentConfig,
         runs::domain::{ChannelEntry, Node, NodeStatus, Run},
-        terminal::application::{DetailView, Focus, Message, Model},
+        terminal::application::{DetailView, Focus, Message, Model, StepEditor},
         workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
     };
     use chrono::{TimeZone, Utc};
@@ -831,6 +936,7 @@ mod tests {
                     attempts: 1,
                     command: None,
                     skip_if_no_python_changes: false,
+                    model: None,
                 },
                 Node {
                     name: "review".into(),
@@ -844,6 +950,7 @@ mod tests {
                     attempts: 2,
                     command: None,
                     skip_if_no_python_changes: false,
+                    model: None,
                 },
             ],
             cursor: 1,
@@ -890,6 +997,24 @@ mod tests {
             "review · codex · example-model"
         );
         assert_eq!(node_agent_label(node, &HashMap::new()), "review · codex");
+    }
+
+    #[test]
+    fn agent_label_shows_the_model_chosen_for_the_step() {
+        use super::node_agent_label;
+        let mut run = run_with_status(NodeStatus::Running);
+        run.nodes[1].model = Some("gpt-5.6".into());
+        let node = &run.nodes[run.cursor];
+        let mut agents = agent_configs();
+        agents.get_mut("codex").unwrap().args = vec!["--model".into(), "example-model".into()];
+        assert_eq!(
+            node_agent_label(node, &agents),
+            "review · codex · gpt-5.6 · medium effort"
+        );
+        assert_eq!(
+            node_agent_label(node, &HashMap::new()),
+            "review · codex · gpt-5.6"
+        );
     }
 
     #[test]
@@ -1010,6 +1135,56 @@ mod tests {
             text.contains("Title: ") && text.contains("tail end"),
             "{text}"
         );
+        assert!(text.contains("Enter save · Esc cancel"), "{text}");
+    }
+
+    fn step_editor_text(run: &Run, editor: &StepEditor) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(70, 8)).unwrap();
+        terminal
+            .draw(|frame| render_step_editor(frame, run, editor, &agent_configs()))
+            .unwrap();
+        buffer_text(&terminal)
+    }
+
+    #[test]
+    fn step_editor_shows_agent_model_and_session_of_each_step() {
+        let mut run = run_with_status(NodeStatus::Pending);
+        run.nodes[1].attempts = 0;
+        run.nodes[1].model = Some("gpt-5.6".into());
+        run.nodes.push(Node {
+            name: "polish".into(),
+            session_group: Some("review".into()),
+            ..run.nodes[1].clone()
+        });
+        run.nodes[1].session_group = Some("review".into());
+        let editor = StepEditor {
+            selected: 1,
+            model_draft: None,
+            error: Some("the step has started; only its model can change".into()),
+        };
+        let text = step_editor_text(&run, &editor);
+        for expected in [
+            "Steps · run 014",
+            "plan    claude · new session · started",
+            "> review  codex · gpt-5.6 · new session",
+            "polish  codex · gpt-5.6 · continues review",
+            "the step has started; only its model can change",
+            "a agent · m model · s session · Esc close",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn step_editor_shows_the_model_being_typed() {
+        let run = run_with_status(NodeStatus::Pending);
+        let editor = StepEditor {
+            selected: 1,
+            model_draft: Some("gpt-5".into()),
+            error: None,
+        };
+        let text = step_editor_text(&run, &editor);
+        assert!(text.contains("Model for review: gpt-5"), "{text}");
         assert!(text.contains("Enter save · Esc cancel"), "{text}");
     }
 
@@ -1210,6 +1385,7 @@ mod tests {
                     attempts: 1,
                     command: None,
                     skip_if_no_python_changes: false,
+                    model: None,
                 })
                 .collect(),
             cursor: 0,

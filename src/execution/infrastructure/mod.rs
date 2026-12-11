@@ -115,6 +115,21 @@ impl ConfiguredAdapter {
             )
     }
 
+    /// Replace the value of `--model`, or add `--model <model>` before the prompt when the
+    /// configuration names no model.
+    fn apply_model(args: &mut Vec<String>, model: &str, prompt: &str) {
+        match args.iter().position(|argument| argument == "--model") {
+            Some(at) if at + 1 < args.len() => args[at + 1] = model.to_owned(),
+            _ => {
+                let at = args
+                    .iter()
+                    .position(|argument| argument == prompt)
+                    .unwrap_or(args.len());
+                args.splice(at..at, ["--model".to_owned(), model.to_owned()]);
+            }
+        }
+    }
+
     fn expanded_args(&self, req: &Request) -> Vec<String> {
         let mut output: Vec<_> = self
             .config
@@ -122,6 +137,9 @@ impl ConfiguredAdapter {
             .iter()
             .map(|a| self.render(a, req))
             .collect();
+        if let Some(model) = &req.model {
+            Self::apply_model(&mut output, model, &req.prompt);
+        }
         let prompt_at = output
             .iter()
             .position(|a| a == &req.prompt)
@@ -344,6 +362,7 @@ mod tests {
             cwd: ".".into(),
             resume: Some("thread-1".into()),
             schema: Some("schema.json".into()),
+            model: None,
             env: vec![],
         });
         assert_eq!(
@@ -373,6 +392,7 @@ mod tests {
             cwd: ".".into(),
             resume: None,
             schema: None,
+            model: None,
             env: vec![],
         });
 
@@ -380,6 +400,45 @@ mod tests {
             command
                 .args
                 .contains(&"model_reasoning_effort=\"medium\"".into())
+        );
+    }
+
+    fn work_request(model: &str) -> Request {
+        Request {
+            prompt: "work".into(),
+            cwd: ".".into(),
+            resume: None,
+            schema: None,
+            model: Some(model.into()),
+            env: vec![],
+        }
+    }
+
+    #[test]
+    fn step_model_replaces_the_configured_model() {
+        let mut config = codex_config();
+        config
+            .args
+            .splice(1..1, ["--model".into(), "gpt-6.2-sol".into()]);
+        let adapter = ConfiguredAdapter::new("codex", config).unwrap();
+
+        let command = adapter.command(&work_request("gpt-5.6"));
+
+        assert_eq!(
+            command.args,
+            ["exec", "--model", "gpt-5.6", "--json", "work"]
+        );
+    }
+
+    #[test]
+    fn step_model_is_added_before_the_prompt_without_a_configured_model() {
+        let adapter = ConfiguredAdapter::new("codex", codex_config()).unwrap();
+
+        let command = adapter.command(&work_request("gpt-5.6"));
+
+        assert_eq!(
+            command.args,
+            ["exec", "--json", "--model", "gpt-5.6", "work"]
         );
     }
 
@@ -391,6 +450,7 @@ mod tests {
             cwd: ".".into(),
             resume: None,
             schema: None,
+            model: None,
             env: vec![],
         };
         let mut running = spawn(

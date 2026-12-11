@@ -48,6 +48,7 @@ impl Fixture {
                 attempts: 1,
                 command: None,
                 skip_if_no_python_changes: false,
+                model: None,
             }],
         };
         app.repository.save(&run).unwrap();
