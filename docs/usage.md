@@ -38,6 +38,10 @@ another agent. After a step starts, only its model can change, because its sessi
 applies when the step starts again, also when it resumes its session. Discussions (`d`) use `discuss_args` without a
 model. miau does not check model names; the agent CLI reports a model that it does not know.
 
+The Flow list of an open run also shows these settings, in aligned columns: step, agent, model, session, status, and
+duration, for example `implement  claude  claude-fable-5-2  continues plan  Ready`. Command steps leave the model and
+session columns blank. When no step has a model, the model column is not shown.
+
 The bottom bar shows the main actions for the current screen. Press `?` to open the full shortcut popup, or `F1`
 while typing in a prompt. Scroll help with Up/Down or Page Up/Page Down; `Esc`, `?`, or `F1` closes it. Help leaves
 your current screen and draft intact, and workflow action keys are inactive until you close it. miau does not

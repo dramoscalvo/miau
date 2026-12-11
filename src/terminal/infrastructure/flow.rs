@@ -579,6 +579,7 @@ pub struct FlowView<'a> {
     pub activity: &'a str,
     pub detail_view: DetailView,
     pub working_tree: WorkingTreeView<'a>,
+    pub agents: &'a HashMap<String, AgentConfig>,
 }
 
 pub struct WorkingTreeView<'a> {
@@ -651,6 +652,82 @@ fn gate_guidance(run: &Run, viewed_node: usize) -> String {
     guidance
 }
 
+/// One row for each step: name, agent, model, session, status, and duration, in aligned columns.
+fn flow_rows(
+    run: &Run,
+    (viewed_node, spinner): (usize, usize),
+    agents: &HashMap<String, AgentConfig>,
+) -> Vec<ListItem<'static>> {
+    let columns: Vec<[String; 4]> = run
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let (model, session) = if node.command.is_some() {
+                (String::new(), String::new())
+            } else {
+                (
+                    step_model(node, agents).unwrap_or_default().to_owned(),
+                    run.session_source(index).map_or_else(
+                        || "new session".to_owned(),
+                        |source| format!("continues {}", run.nodes[source].name),
+                    ),
+                )
+            };
+            [node.name.clone(), node.agent.clone(), model, session]
+        })
+        .collect();
+    let widths: [usize; 4] = std::array::from_fn(|column| {
+        columns
+            .iter()
+            .map(|row| row[column].width())
+            .max()
+            .unwrap_or(0)
+    });
+    let pad = |text: &str, column: usize| match widths[column] {
+        0 => String::new(),
+        width => format!("{text}{}  ", " ".repeat(width - text.width())),
+    };
+    run.nodes
+        .iter()
+        .zip(&columns)
+        .enumerate()
+        .map(|(index, (node, [name, agent, model, session]))| {
+            let complete = index < run.cursor;
+            let status_style = node_status_style(node.status, complete);
+            let marker = if index == run.cursor {
+                Span::from("> ").yellow().bold()
+            } else {
+                Span::from("  ").dim()
+            };
+            let spinner = if node.status == NodeStatus::Running {
+                format!(" {}", spinner_frame(spinner))
+            } else {
+                String::new()
+            };
+            let duration = node
+                .duration
+                .map(|duration| format!(" {:.1}s", duration.as_secs_f64()))
+                .unwrap_or_default();
+            ListItem::new(Line::from(vec![
+                marker,
+                Span::from(pad(name, 0)).bold(),
+                Span::from(pad(agent, 1)).magenta(),
+                Span::from(pad(model, 2)).magenta(),
+                Span::from(pad(session, 3)).dark_gray(),
+                Span::styled(node_status_label(node.status, complete), status_style),
+                Span::styled(spinner, status_style),
+                Span::from(duration).dark_gray(),
+            ]))
+            .style(if index == viewed_node {
+                Style::default().on_dark_gray()
+            } else {
+                Style::default()
+            })
+        })
+        .collect()
+}
+
 pub fn render(frame: &mut Frame<'_>, area: Rect, view: FlowView<'_>) {
     let FlowView {
         run,
@@ -663,53 +740,14 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, view: FlowView<'_>) {
         activity,
         detail_view,
         working_tree,
+        agents,
     } = view;
     let [nodes_area, artifact_area] = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(9), Constraint::Min(1)])
         .areas(area);
-    let items: Vec<ListItem<'_>> = run
-        .map(|r| {
-            r.nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| {
-                    let complete = i < r.cursor;
-                    let marker = if i == r.cursor {
-                        Span::from("> ").yellow().bold()
-                    } else {
-                        Span::from("  ").dim()
-                    };
-                    let duration = n
-                        .duration
-                        .map(|d| format!(" {:.1}s", d.as_secs_f64()))
-                        .unwrap_or_default();
-                    ListItem::new(Line::from(vec![
-                        marker,
-                        Span::from(format!("{:<12} ", n.name)).bold(),
-                        Span::from(format!("{:<8} ", n.agent)).magenta(),
-                        Span::styled(
-                            node_status_label(n.status, complete),
-                            node_status_style(n.status, complete),
-                        ),
-                        Span::styled(
-                            if n.status == NodeStatus::Running {
-                                format!(" {}", spinner_frame(spinner))
-                            } else {
-                                String::new()
-                            },
-                            node_status_style(n.status, complete),
-                        ),
-                        Span::from(duration).dark_gray(),
-                    ]))
-                    .style(if i == viewed_node {
-                        Style::default().on_dark_gray()
-                    } else {
-                        Style::default()
-                    })
-                })
-                .collect()
-        })
+    let items = run
+        .map(|run| flow_rows(run, (viewed_node, spinner), agents))
         .unwrap_or_default();
     let mut node_state = ListState::default().with_selected(Some(viewed_node));
     frame.render_stateful_widget(
@@ -1359,6 +1397,7 @@ mod tests {
                     artifact: "# Review\nGoal: compact review\n\n# Handoff\nTechnical evidence",
                     stream: &[], scroll: 0, focus: Focus::Flow, spinner: 0,
                     activity: "", detail_view, working_tree: WorkingTreeView::empty(),
+                    agents: &HashMap::new(),
                 });
             }).unwrap();
             let text = buffer_text(&terminal);
@@ -1474,6 +1513,7 @@ mod tests {
                         activity: "",
                         detail_view: DetailView::Artifact,
                         working_tree: WorkingTreeView::empty(),
+                        agents: &HashMap::new(),
                     },
                 );
             })
@@ -1515,6 +1555,7 @@ mod tests {
                             activity: "starting",
                             detail_view: DetailView::Review,
                             working_tree: WorkingTreeView::empty(),
+                            agents: &HashMap::new(),
                         },
                     )
                 })
@@ -1560,6 +1601,7 @@ mod tests {
                                 activity: "",
                                 detail_view: DetailView::Changes,
                                 working_tree: WorkingTreeView::empty(),
+                                agents: &HashMap::new(),
                             },
                         )
                     })
@@ -1608,6 +1650,7 @@ mod tests {
                         activity: "",
                         detail_view: DetailView::Artifact,
                         working_tree: WorkingTreeView::empty(),
+                        agents: &HashMap::new(),
                     },
                 );
             })
@@ -1615,9 +1658,81 @@ mod tests {
 
         let buffer = terminal.backend().buffer();
         assert_eq!(
-            (buffer[(16, 2)].fg, buffer[(25, 2)].fg, buffer[(40, 2)].fg),
-            (Color::Magenta, Color::Yellow, Color::DarkGray)
+            (
+                buffer[(11, 2)].fg,
+                buffer[(19, 2)].fg,
+                buffer[(32, 2)].fg,
+                buffer[(48, 2)].fg
+            ),
+            (
+                Color::Magenta,
+                Color::DarkGray,
+                Color::Yellow,
+                Color::DarkGray
+            )
         );
+    }
+
+    #[test]
+    fn flow_rows_show_the_model_and_session_of_each_step() {
+        let mut run = run_with_status(NodeStatus::Pending);
+        run.nodes[1].model = Some("gpt-5.6".into());
+        run.nodes[1].session_group = Some("review".into());
+        run.nodes.push(Node {
+            name: "polish".into(),
+            ..run.nodes[1].clone()
+        });
+        let mut agents = agent_configs();
+        agents.get_mut("codex").unwrap().args = vec!["--model".into(), "example-model".into()];
+        let mut terminal = Terminal::new(TestBackend::new(80, 15)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render(
+                    frame,
+                    frame.area(),
+                    FlowView {
+                        run: Some(&run),
+                        viewed_node: 0,
+                        artifact: "",
+                        stream: &[],
+                        scroll: 0,
+                        focus: Focus::Flow,
+                        spinner: 0,
+                        activity: "",
+                        detail_view: DetailView::Artifact,
+                        working_tree: WorkingTreeView::empty(),
+                        agents: &agents,
+                    },
+                );
+            })
+            .unwrap();
+
+        let row = |y: u16| {
+            (0..80)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        };
+        for (y, expected) in [
+            (
+                1,
+                "  plan    claude           new session       Complete 8.0s",
+            ),
+            (
+                2,
+                "> review  codex   gpt-5.6  new session       Ready 38.0s",
+            ),
+            (
+                3,
+                "  polish  codex   gpt-5.6  continues review  Ready 38.0s",
+            ),
+        ] {
+            assert!(
+                row(y).contains(expected),
+                "missing {expected:?} in {:?}",
+                row(y)
+            );
+        }
     }
 
     #[test]

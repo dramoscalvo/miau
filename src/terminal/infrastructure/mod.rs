@@ -1845,6 +1845,7 @@ fn draw(frame: &mut ratatui::Frame<'_>, app: &mut App) {
                     scroll: app.ui.change_scroll,
                     error: app.working_tree_error.as_deref(),
                 },
+                agents: &app.agents,
             },
         );
         if app.ui.detail_view == DetailView::Decisions {
