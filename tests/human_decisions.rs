@@ -37,6 +37,7 @@ fn critique_questions_from_both_providers_reach_answer_fields_and_revision_feedb
             cursor: 0,
             channel: vec![],
             created_at: chrono::Utc::now(),
+            rework: Default::default(),
             nodes: vec![Node {
                 name: "critique".into(),
                 agent: adapter.agent_name().into(),
@@ -50,6 +51,7 @@ fn critique_questions_from_both_providers_reach_answer_fields_and_revision_feedb
                 command: None,
                 skip_if_no_python_changes: false,
                 model: None,
+                effort: None,
             }],
         };
         for event in fixture.lines().filter_map(|line| adapter.parse_line(line)) {

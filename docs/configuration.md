@@ -15,7 +15,7 @@ includes Claude Code and Codex examples:
 [claude]
 bin = "claude"
 effort = "high"
-args = ["--model", "claude-opus-5-5", "--effort", "{effort}", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(git status:*) Bash(git diff:*) Bash(git log:*) Bash(git show:*) Bash(ls:*) Bash(head:*) Bash(tail:*) Bash(wc:*) Bash(echo:*) Bash(miau ask:*) Bash(pnpm test:*) Bash(pnpm test:unit:*) Bash(pnpm test:integration:*) Bash(pnpm test:e2e:*) Bash(pnpm test:file:*) Bash(pnpm lint:*) Bash(pnpm lint:server:*) Bash(pnpm tsc:*) Bash(pnpm prettier:*) Bash(pnpm style:fix:*) Bash(pnpm build:*) Bash(pnpm quality:local:*) Bash(pnpm coverage:unit:*) Bash(pnpm coverage:gate:*) Bash(pnpm crap:*) Bash(pnpm crap:coverage:*) Bash(pnpm crap:report:*) Bash(pnpm crap:check:*) Bash(pnpm dry:*) Bash(pnpm mutation:*) Bash(pnpm mutation:changed:*) Bash(node --run:*) Bash(npx jest:*) Bash(npx tsc:*) Bash(npx eslint:*) Bash(./node_modules/.bin/tsc:*) Bash(../node_modules/.bin/tsc:*) Bash(./node_modules/.bin/prettier:*) Bash(../node_modules/.bin/prettier:*) Bash(./node_modules/.bin/eslint:*) Bash(../node_modules/.bin/eslint:*) Bash(npx stylelint:*) Bash(pnpm stylelint:*) Bash(.venv/bin/pytest:*) Bash(.venv/bin/python -m pytest:*) Bash(.venv/bin/dagster definitions validate:*) Bash(pytest:*) Bash(python3 -m py_compile:*) Bash(docker compose -f /home/david/Work/odoo/docker-compose.yml run --rm odoo odoo -d test:*) Bash(rsync -a --delete --exclude=__pycache__ /home/david/Work/sn-odoo/:*)", "-p", "{prompt}", "--output-format", "stream-json", "--verbose"]
+args = ["--model", "claude-opus-5-6", "--effort", "{effort}", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(git status:*) Bash(git diff:*) Bash(git log:*) Bash(git show:*) Bash(ls:*) Bash(head:*) Bash(tail:*) Bash(wc:*) Bash(echo:*) Bash(miau ask:*) Bash(pnpm run:*) Bash(npm run:*) Bash(yarn run:*) Bash(bun run:*) Bash(pnpm test:*) Bash(pnpm test:unit:*) Bash(pnpm test:integration:*) Bash(pnpm test:e2e:*) Bash(pnpm test:file:*) Bash(pnpm lint:*) Bash(pnpm lint:server:*) Bash(pnpm tsc:*) Bash(pnpm prettier:*) Bash(pnpm style:fix:*) Bash(pnpm build:*) Bash(pnpm quality:local:*) Bash(pnpm coverage:unit:*) Bash(pnpm coverage:gate:*) Bash(pnpm crap:*) Bash(pnpm crap:coverage:*) Bash(pnpm crap:report:*) Bash(pnpm crap:check:*) Bash(pnpm dry:*) Bash(pnpm mutation:*) Bash(pnpm mutation:changed:*) Bash(node --run:*) Bash(npx jest:*) Bash(npx tsc:*) Bash(npx eslint:*) Bash(./node_modules/.bin/tsc:*) Bash(../node_modules/.bin/tsc:*) Bash(./node_modules/.bin/prettier:*) Bash(../node_modules/.bin/prettier:*) Bash(./node_modules/.bin/eslint:*) Bash(../node_modules/.bin/eslint:*) Bash(npx stylelint:*) Bash(pnpm stylelint:*) Bash(.venv/bin/pytest:*) Bash(.venv/bin/python -m pytest:*) Bash(.venv/bin/dagster definitions validate:*) Bash(pytest:*) Bash(python3 -m py_compile:*) Bash(docker compose -f /home/david/Work/odoo/docker-compose.yml run --rm odoo odoo -d test:*) Bash(rsync -a --delete --exclude=__pycache__ /home/david/Work/sn-odoo/:*)", "-p", "{prompt}", "--output-format", "stream-json", "--verbose"]
 resume_args = ["--resume", "{session}"]
 discuss_args = ["--resume", "{session}"]
 parser = "claude"
@@ -23,7 +23,7 @@ parser = "claude"
 [codex]
 bin = "codex"
 effort = "medium"
-args = ["exec", "--json", "--model", "gpt-6-sol", "-c", "model_reasoning_effort=\"{effort}\"", "{prompt}"]
+args = ["exec", "--json", "--model", "gpt-6.2-sol", "-c", "model_reasoning_effort=\"{effort}\"", "{prompt}"]
 resume_args = ["resume", "{session}"]
 resume_insert_at = 1
 schema_args = ["--output-schema", "{schema}"]
@@ -47,8 +47,9 @@ The `--model` value is the default for every step. To use a different model for 
 when `args` has no `--model`. The labels then show the model of the step.
 
 The step popup offers a list of models for each agent. Without a `models` key, the list contains the latest models of
-the provider of the `parser`: `claude-fable-5-2`, `claude-opus-5-5`, and `claude-sonnet-5-5` for `claude`, and
-`gpt-6.2-sol` and `gpt-6.2-astra` for `codex`. To offer other models or aliases, set `models` for the agent:
+the provider of the `parser`: `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-6`, and
+`claude-sonnet-5-5` for `claude`, and `gpt-6.2-sol` and `gpt-6.2-astra` for `codex`. To offer other models or aliases,
+set `models` for the agent:
 
 ```toml
 [claude]
@@ -59,17 +60,41 @@ The `models` list replaces the built-in list. If the `--model` value in `args` i
 so that you can always return a step to the configured model. Update the built-in list in miau, or set `models`, when a
 provider releases new models.
 
-The bundled Claude allowlist permits project quality analysis in every task: `pnpm quality:local`,
+The effort of an agent is the default for every step. To use a different effort for one step of a run, press `e` in
+the step popup. When `args` use the `{effort}` placeholder, miau puts the effort of the step there. Otherwise miau
+replaces the value after `--effort` or the Codex `model_reasoning_effort` override, or adds the option of the parser
+before the prompt: `--effort <effort>` for `claude` and `-c model_reasoning_effort="<effort>"` for `codex`.
+
+Without an `efforts` key, the list of effort levels contains the levels of the provider of the `parser`: `low`,
+`medium`, `high`, `xhigh`, and `max` for `claude`, and `minimal`, `low`, `medium`, `high`, and `xhigh` for `codex`. To
+offer other levels, set `efforts` for the agent:
+
+```toml
+[codex]
+efforts = ["low", "medium", "high"]
+```
+
+The `efforts` list replaces the built-in list. If the configured effort is not in the list, miau shows it first.
+
+The bundled Claude allowlist permits every script in the project's `package.json` through `pnpm run <script>`,
+`npm run <script>`, `yarn run <script>`, and `bun run <script>`. This includes scripts that deploy, publish, or change
+data, so check the scripts of a project before you start a run there. The output contract tells each agent to use the
+`run` form, because the short form `pnpm <script>` needs its own entry. An entry such as `Bash(pnpm:*)` would also
+permit `pnpm install`, `pnpm dlx`, and `pnpm publish`, so the allowlist does not contain it. A script that needs `sudo`
+still goes to the operator through `miau ask`.
+
+The allowlist also names the short forms for project quality analysis in every task: `pnpm quality:local`,
 `pnpm coverage:unit`, `pnpm coverage:gate`, `pnpm crap`, `pnpm crap:coverage`, `pnpm crap:report`,
 `pnpm crap:check`, `pnpm dry`, `pnpm mutation`, and `pnpm mutation:changed`. These permissions also apply
 when resuming a task. The target project must provide the scripts and their dependencies; miau does not install
 or automatically run them. Follow that project's quality-analysis instructions when interpreting reports.
-Baseline-refresh commands are not added to this allowlist. Codex continues to use its own configured permission policy.
+Baseline-refresh scripts have no short-form entry, but the `run` form permits them. Codex continues to use its own
+configured permission policy: its sandbox must permit the file writes and network access that a script needs.
 
 A `Bash(pnpm test:*)` entry matches `pnpm test` and its arguments only; it does not match a script such as
 `pnpm test:unit`. The bundled allowlist therefore names `pnpm test:unit`, `pnpm test:integration`, `pnpm test:e2e`,
-`pnpm test:file`, and `pnpm lint:server` explicitly. These entries also permit `cd <project> && pnpm test:unit` when
-miau starts in a directory that contains several projects.
+`pnpm test:file`, and `pnpm lint:server` explicitly for the short form. These entries also permit
+`cd <project> && pnpm test:unit` when miau starts in a directory that contains several projects.
 
 The bundled allowlist also permits the `tsc`, `prettier`, and `eslint` binaries of the project through
 `./node_modules/.bin/` and `../node_modules/.bin/`. The `../` form lets Claude run a check from a workspace package,
@@ -115,13 +140,38 @@ writes = "critique.md"
 [[nodes]]
 name = "implement"
 agent = "claude"
-session_group = "delivery"
 role = "implementer"
 writes = "implementation.md"
+
+[[nodes]]
+name = "review-functionality"
+agent = "codex"
+role = "functional-reviewer"
+writes = "review-functionality.md"
+
+[[nodes]]
+name = "review-architecture"
+agent = "codex"
+role = "architecture-reviewer"
+writes = "review-architecture.md"
 ```
 
 Role files are plain Markdown instructions named after the workflow role, such as `roles/planner.md` for `role =
 "planner"`.
+
+The default workflow reviews the implementation in two specialized steps. The functional review compares the code
+with the Behavior and Tests sections of the plan, reports findings as `F-1`, `F-2`, and so on, and proves each finding
+with a failing regression test. The architecture review compares the code with the agent instructions and architecture
+documents of the target project, reports findings as `A-1`, `A-2`, and so on, and cites the rule that the code breaks.
+Each role reports only its own kind of finding. The architecture review requests only changes that keep the behavior,
+and reports a probable behavior defect as a human decision instead of examining it. The rules that both reviews share,
+such as changes limited to tests, live in the built-in output contract, so custom review roles get them too. A rework
+for an architecture finding returns to the architecture review without running the functional review again; see
+[Using miau](usage.md#rework-returns-to-the-review-that-caused-it).
+
+First launch installs `roles/functional-reviewer.md` and `roles/architecture-reviewer.md` when they are missing, but an
+existing `workflow.toml` is never changed. To use the two reviews in an existing installation, replace its `review`
+node with the two nodes above. The single `reviewer` role remains available for workflows that keep one review.
 
 Every task-agent prompt instructs the agent to develop on the current branch and to create or switch branches only
 when explicitly requested by the human. This applies to custom roles and resumed sessions as well.
@@ -145,9 +195,10 @@ consume tokens; savings depend on which material the agent needs. No additional 
 
 `session_group` is optional. A node with a group resumes the latest captured session from an earlier node that has both
 the same group and the same configured agent. Nodes without it start a fresh session, and re-running a node still
-resumes that node's own session. The default workflow gives each agent one session: Claude's `delivery` session
-carries planning into implementation, and Codex's `assurance` session carries critique into review. The authoring and
-checking agents stay separate, so review is never done by the agent that wrote the code.
+resumes that node's own session. In the default workflow, implementation and both reviews start fresh sessions and
+read the approved plan from disk. Custom steps can continue planning through the `delivery` group or critique through
+the `assurance` group. To use the fresh implementation default with an existing configuration, remove the
+`session_group` setting from the `implement` node in your installed `workflow.toml` before creating a run.
 
 New runs copy the agent and `session_group` of each node. The step popup (`m`) changes them for one run only; see
 [Using miau](usage.md). It does not change `workflow.toml`.

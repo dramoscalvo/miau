@@ -151,24 +151,32 @@ impl Focus {
     }
 }
 
-/// Popup that shows the agent, model, and session of each step of one run.
+/// Popup that shows the agent, model, effort, and session of each step of one run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepEditor {
     pub selected: usize,
-    /// Models offered for the selected step; `None` while the list is closed.
-    pub model_picker: Option<ModelPicker>,
+    /// Models or effort levels offered for the selected step; `None` while the list is closed.
+    pub picker: Option<ChoicePicker>,
     /// Why the last change was refused.
     pub error: Option<String>,
 }
 
-/// List of models for one step, from which the operator chooses one.
+/// Setting of a step that the operator chooses from a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepSetting {
+    Model,
+    Effort,
+}
+
+/// List of values for one setting of a step, from which the operator chooses one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModelPicker {
+pub struct ChoicePicker {
+    pub setting: StepSetting,
     pub choices: Vec<String>,
     pub selected: usize,
 }
 
-impl ModelPicker {
+impl ChoicePicker {
     pub fn chosen(&self) -> Option<&str> {
         self.choices.get(self.selected).map(String::as_str)
     }
@@ -326,14 +334,15 @@ pub enum Message {
     SelectNextStep {
         last: usize,
     },
-    /// Open the models for the selected step, with the model it uses now selected.
-    OpenModelPicker {
+    /// Open the values of `setting` for the selected step, with the value it uses now selected.
+    OpenChoicePicker {
+        setting: StepSetting,
         choices: Vec<String>,
         current: Option<String>,
     },
-    SelectPreviousModel,
-    SelectNextModel,
-    CloseModelPicker,
+    SelectPreviousChoice,
+    SelectNextChoice,
+    CloseChoicePicker,
     StepEditorError(String),
     SelectLast {
         last: usize,
@@ -581,8 +590,8 @@ impl Model {
         Some(submission)
     }
 
-    fn model_picker_mut(&mut self) -> Option<&mut ModelPicker> {
-        self.step_editor.as_mut()?.model_picker.as_mut()
+    fn choice_picker_mut(&mut self) -> Option<&mut ChoicePicker> {
+        self.step_editor.as_mut()?.picker.as_mut()
     }
 
     pub fn update(&mut self, message: Message) {
@@ -748,7 +757,7 @@ impl Model {
             Message::OpenStepEditor { selected } => {
                 self.step_editor = Some(StepEditor {
                     selected,
-                    model_picker: None,
+                    picker: None,
                     error: None,
                 });
             }
@@ -765,30 +774,38 @@ impl Model {
                     editor.error = None;
                 }
             }
-            Message::OpenModelPicker { choices, current } => {
+            Message::OpenChoicePicker {
+                setting,
+                choices,
+                current,
+            } => {
                 if let Some(editor) = self.step_editor.as_mut() {
                     let selected = choices
                         .iter()
                         .position(|choice| Some(choice) == current.as_ref())
                         .unwrap_or(0);
-                    editor.model_picker = Some(ModelPicker { choices, selected });
+                    editor.picker = Some(ChoicePicker {
+                        setting,
+                        choices,
+                        selected,
+                    });
                     editor.error = None;
                 }
             }
-            Message::SelectPreviousModel => {
-                if let Some(picker) = self.model_picker_mut() {
+            Message::SelectPreviousChoice => {
+                if let Some(picker) = self.choice_picker_mut() {
                     picker.selected = picker.selected.saturating_sub(1);
                 }
             }
-            Message::SelectNextModel => {
-                if let Some(picker) = self.model_picker_mut() {
+            Message::SelectNextChoice => {
+                if let Some(picker) = self.choice_picker_mut() {
                     let last = picker.choices.len().saturating_sub(1);
                     picker.selected = (picker.selected + 1).min(last);
                 }
             }
-            Message::CloseModelPicker => {
+            Message::CloseChoicePicker => {
                 if let Some(editor) = self.step_editor.as_mut() {
-                    editor.model_picker = None;
+                    editor.picker = None;
                 }
             }
             Message::StepEditorError(error) => {
@@ -1347,50 +1364,67 @@ mod tests {
         model.update(Message::StepEditorError("refused".into()));
         model.update(Message::SelectPreviousStep);
         let choices = vec!["claude-fable-5-2".to_owned(), "claude-opus-5-5".to_owned()];
-        model.update(Message::OpenModelPicker {
+        model.update(Message::OpenChoicePicker {
+            setting: StepSetting::Model,
             choices: choices.clone(),
             current: Some("claude-opus-5-5".into()),
         });
-        let picker = |model: &Model| {
-            model
-                .step_editor
-                .as_ref()
-                .and_then(|e| e.model_picker.clone())
-        };
+        let picker = |model: &Model| model.step_editor.as_ref().and_then(|e| e.picker.clone());
         assert_eq!(
-            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            picker(&model).as_ref().and_then(ChoicePicker::chosen),
             Some("claude-opus-5-5")
         );
-        model.update(Message::SelectNextModel);
+        model.update(Message::SelectNextChoice);
         assert_eq!(
-            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            picker(&model).as_ref().and_then(ChoicePicker::chosen),
             Some("claude-opus-5-5")
         );
-        model.update(Message::SelectPreviousModel);
-        model.update(Message::SelectPreviousModel);
+        model.update(Message::SelectPreviousChoice);
+        model.update(Message::SelectPreviousChoice);
         assert_eq!(
             model.step_editor,
-            Some(super::StepEditor {
+            Some(StepEditor {
                 selected: 0,
-                model_picker: Some(super::ModelPicker {
+                picker: Some(ChoicePicker {
+                    setting: StepSetting::Model,
                     choices: choices.clone(),
                     selected: 0,
                 }),
                 error: None,
             })
         );
-        model.update(Message::CloseModelPicker);
+        model.update(Message::CloseChoicePicker);
         assert_eq!(picker(&model), None);
-        model.update(Message::OpenModelPicker {
+        model.update(Message::OpenChoicePicker {
+            setting: StepSetting::Model,
             choices,
             current: Some("unknown".into()),
         });
         assert_eq!(
-            picker(&model).as_ref().and_then(super::ModelPicker::chosen),
+            picker(&model).as_ref().and_then(ChoicePicker::chosen),
             Some("claude-fable-5-2")
         );
         model.update(Message::CloseStepEditor);
         assert_eq!(model.step_editor, None);
+    }
+
+    #[test]
+    fn step_editor_picks_an_effort_from_a_list() {
+        let mut model = Model::default();
+        model.update(Message::OpenStepEditor { selected: 0 });
+        model.update(Message::OpenChoicePicker {
+            setting: StepSetting::Effort,
+            choices: vec!["low".into(), "high".into(), "max".into()],
+            current: Some("high".into()),
+        });
+        model.update(Message::SelectNextChoice);
+        let picker = model.step_editor.and_then(|editor| editor.picker);
+        assert_eq!(
+            picker
+                .as_ref()
+                .map(|picker| (picker.setting, picker.chosen())),
+            Some((StepSetting::Effort, Some("max")))
+        );
     }
 
     #[test]
@@ -1518,9 +1552,9 @@ mod tests {
         assert_eq!(model.submit_prompt(), None);
     }
     use super::{
-        Action, DetailView, Focus, Message, Mode, Model, PromptEditMode, PromptKind,
-        PromptOperator, PromptTextObject, PromptWordStyle, SubmittedPrompt, matching_run,
-        reference_finder,
+        Action, ChoicePicker, DetailView, Focus, Message, Mode, Model, PromptEditMode, PromptKind,
+        PromptOperator, PromptTextObject, PromptWordStyle, StepEditor, StepSetting,
+        SubmittedPrompt, matching_run, reference_finder,
     };
 
     #[test]

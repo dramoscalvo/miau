@@ -29,8 +29,8 @@ use crate::{
     },
     terminal::application::{
         Action, DetailView, Message, Mode, Model, PromptEditMode, PromptKind, PromptOperator,
-        PromptPendingCommand, PromptTextObject, PromptWordStyle, SubmittedPrompt, artifact_review,
-        diagram::SourceRepository, matching_run, next_choice,
+        PromptPendingCommand, PromptTextObject, PromptWordStyle, StepSetting, SubmittedPrompt,
+        artifact_review, diagram::SourceRepository, matching_run, next_choice,
         reference_finder::entries as reference_finder_entries,
     },
     workflow::{
@@ -146,14 +146,14 @@ fn run_title_message(key: KeyEvent) -> Option<Message> {
     }
 }
 
-/// What a key does in the step popup while the model list is closed.
+/// What a key does in the step popup while its list of choices is closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StepKey {
     Close,
     Previous,
     Next,
     Agent,
-    Model,
+    Choose(StepSetting),
     Session,
 }
 
@@ -163,19 +163,28 @@ fn step_key(key: KeyEvent) -> Option<StepKey> {
         KeyCode::Up | KeyCode::Char('k') => Some(StepKey::Previous),
         KeyCode::Down | KeyCode::Char('j') => Some(StepKey::Next),
         KeyCode::Char('a') => Some(StepKey::Agent),
-        KeyCode::Char('m') | KeyCode::Enter => Some(StepKey::Model),
+        KeyCode::Char('m') | KeyCode::Enter => Some(StepKey::Choose(StepSetting::Model)),
+        KeyCode::Char('e') => Some(StepKey::Choose(StepSetting::Effort)),
         KeyCode::Char('s') => Some(StepKey::Session),
         _ => None,
     }
 }
 
-/// Keys for the model list of the step popup; Enter is handled by the caller.
-fn model_picker_message(key: KeyEvent) -> Option<Message> {
+/// Keys for the list of choices of the step popup; Enter is handled by the caller.
+fn choice_picker_message(key: KeyEvent) -> Option<Message> {
     match key.code {
-        KeyCode::Up | KeyCode::Char('k') => Some(Message::SelectPreviousModel),
-        KeyCode::Down | KeyCode::Char('j') => Some(Message::SelectNextModel),
-        KeyCode::Esc | KeyCode::Char('q') => Some(Message::CloseModelPicker),
+        KeyCode::Up | KeyCode::Char('k') => Some(Message::SelectPreviousChoice),
+        KeyCode::Down | KeyCode::Char('j') => Some(Message::SelectNextChoice),
+        KeyCode::Esc | KeyCode::Char('q') => Some(Message::CloseChoicePicker),
         _ => None,
+    }
+}
+
+/// The configured value of `setting` for `agent`.
+fn configured_setting(agent: &AgentConfig, setting: StepSetting) -> Option<&str> {
+    match setting {
+        StepSetting::Model => agent.model(),
+        StepSetting::Effort => agent.effort(),
     }
 }
 
@@ -274,16 +283,18 @@ fn open_next_evaluation_prompt(ui: &mut Model, run: Option<&Run>) -> bool {
             .iter()
             .any(|node| node.status == NodeStatus::Running)
         || prompt_kind(Some(run), ui.viewed_node) != Some(PromptKind::Revision)
-        || !run
-            .nodes
-            .get(ui.viewed_node.saturating_add(1))
-            .is_some_and(|node| node.status == NodeStatus::Done)
     {
         return false;
     }
+    let Some(evaluation) = run
+        .evaluation_of(ui.viewed_node)
+        .and_then(|step| run.nodes.get(step))
+    else {
+        return false;
+    };
     ui.open_prompt(PromptKind::Revision);
     ui.update(Message::EnterPromptInsertMode);
-    ui.update(Message::Paste("Review the next step's evaluation, provided as Revision feedback in the upstream artifacts. Read the current files from disk and update this step's result to address the findings. Explain any findings you disagree with and preserve open human decisions. Return the complete updated artifact for human review.".into()));
+    ui.update(Message::Paste(format!("Review the findings of {}, provided as Revision feedback in the upstream artifacts. Read the current files from disk and update this step's result to address the findings. Explain any findings you disagree with and preserve open human decisions. Return the complete updated artifact for human review.", evaluation.name)));
     ui.update(Message::LeavePromptInsertMode);
     true
 }
@@ -482,6 +493,7 @@ impl App {
                 command: n.command.clone(),
                 skip_if_no_python_changes: n.skip_if_no_python_changes,
                 model: None,
+                effort: None,
             })
             .collect();
         let run = Run {
@@ -493,6 +505,7 @@ impl App {
             cursor: 0,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
         };
         self.repository.save(&run)?;
         self.runs.insert(0, run);
@@ -582,27 +595,40 @@ impl App {
                     self.change_step(|run| run.choose_step_agent(step, &agent))?;
                 }
             }
-            StepKey::Model if node.command.is_some() => {
+            StepKey::Choose(_) if node.command.is_some() => {
                 self.ui.update(Message::StepEditorError(
                     StepChangeError::Command.to_string(),
                 ));
             }
-            StepKey::Model => {
+            StepKey::Choose(setting) => {
                 let agent = self.agents.get(&node.agent);
-                let choices = agent.map(AgentConfig::model_choices).unwrap_or_default();
+                let (choices, own, name) = match setting {
+                    StepSetting::Model => (
+                        agent.map(AgentConfig::model_choices),
+                        node.model.as_deref(),
+                        "models",
+                    ),
+                    StepSetting::Effort => (
+                        agent.map(AgentConfig::effort_choices),
+                        node.effort.as_deref(),
+                        "efforts",
+                    ),
+                };
+                let choices = choices.unwrap_or_default();
                 if choices.is_empty() {
                     self.ui.update(Message::StepEditorError(format!(
-                        "no models for {}; add `models` to agents.toml",
+                        "no {name} for {}; add `{name}` to agents.toml",
                         node.agent
                     )));
                 } else {
-                    let current = node
-                        .model
-                        .as_deref()
-                        .or_else(|| agent.and_then(AgentConfig::model))
+                    let current = own
+                        .or_else(|| agent.and_then(|agent| configured_setting(agent, setting)))
                         .map(str::to_owned);
-                    self.ui
-                        .update(Message::OpenModelPicker { choices, current });
+                    self.ui.update(Message::OpenChoicePicker {
+                        setting,
+                        choices,
+                        current,
+                    });
                 }
             }
             StepKey::Session => {
@@ -617,25 +643,26 @@ impl App {
         Ok(())
     }
 
-    fn save_step_model(&mut self) -> Result<()> {
+    fn save_step_choice(&mut self) -> Result<()> {
         let Some((run, step)) = self.selected_step() else {
+            return Ok(());
+        };
+        let Some((setting, value)) = self.ui.step_editor.as_ref().and_then(|editor| {
+            let picker = editor.picker.as_ref()?;
+            Some((picker.setting, picker.chosen()?.to_owned()))
+        }) else {
             return Ok(());
         };
         let configured = self
             .agents
             .get(&run.nodes[step].agent)
-            .and_then(AgentConfig::model)
+            .and_then(|agent| configured_setting(agent, setting))
             .map(str::to_owned);
-        let Some(model) = self
-            .ui
-            .step_editor
-            .as_ref()
-            .and_then(|editor| editor.model_picker.as_ref()?.chosen().map(str::to_owned))
-        else {
-            return Ok(());
-        };
-        self.ui.update(Message::CloseModelPicker);
-        self.change_step(|run| run.choose_step_model(step, &model, configured.as_deref()))
+        self.ui.update(Message::CloseChoicePicker);
+        self.change_step(|run| match setting {
+            StepSetting::Model => run.choose_step_model(step, &value, configured.as_deref()),
+            StepSetting::Effort => run.choose_step_effort(step, &value, configured.as_deref()),
+        })
     }
 
     fn open_selected(&mut self) -> Result<()> {
@@ -980,6 +1007,7 @@ impl App {
             resume,
             schema: None,
             model: node.model.clone(),
+            effort: node.effort.clone(),
             env: vec![],
         };
         let raw_log = self
@@ -1145,13 +1173,13 @@ impl App {
             return Ok(false);
         }
         if let Some(editor) = &self.ui.step_editor {
-            if editor.model_picker.is_none() {
+            if editor.picker.is_none() {
                 if let Some(step_key) = step_key(key) {
                     self.step_key(step_key)?;
                 }
             } else if key.code == KeyCode::Enter {
-                self.save_step_model()?;
-            } else if let Some(message) = model_picker_message(key) {
+                self.save_step_choice()?;
+            } else if let Some(message) = choice_picker_message(key) {
                 self.ui.update(message);
             }
             return Ok(false);
@@ -1477,7 +1505,7 @@ impl App {
             }
             KeyCode::Char('E') if self.running.is_none() => {
                 if !open_next_evaluation_prompt(&mut self.ui, self.run.as_ref()) {
-                    self.ui.error = Some("Select a completed or failed agent step with a completed following evaluation.".into());
+                    self.ui.error = Some("Select a completed or failed agent step with a completed evaluation after it.".into());
                 }
             }
             KeyCode::Char('p' | 'r') if self.prompt_ready() => {
@@ -1942,7 +1970,7 @@ mod tests {
     use crate::{
         runs::domain::{Node, NodeStatus, Run},
         terminal::application::{
-            Action, DetailView, Message, Mode, Model, PromptEditMode, PromptKind,
+            Action, DetailView, Message, Mode, Model, PromptEditMode, PromptKind, StepSetting,
         },
     };
     use chrono::Utc;
@@ -2026,7 +2054,7 @@ mod tests {
     }
 
     #[test]
-    fn step_popup_keys_choose_actions_and_the_model_list_moves_and_closes() {
+    fn step_popup_keys_choose_actions_and_the_choice_list_moves_and_closes() {
         let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
         assert_eq!(
             [
@@ -2035,6 +2063,7 @@ mod tests {
                 KeyCode::Down,
                 KeyCode::Char('a'),
                 KeyCode::Enter,
+                KeyCode::Char('e'),
                 KeyCode::Char('s'),
                 KeyCode::Char('x'),
             ]
@@ -2044,7 +2073,8 @@ mod tests {
                 Some(super::StepKey::Previous),
                 Some(super::StepKey::Next),
                 Some(super::StepKey::Agent),
-                Some(super::StepKey::Model),
+                Some(super::StepKey::Choose(StepSetting::Model)),
+                Some(super::StepKey::Choose(StepSetting::Effort)),
                 Some(super::StepKey::Session),
                 None,
             ]
@@ -2059,14 +2089,14 @@ mod tests {
                 KeyCode::Char('q'),
                 KeyCode::Char('x'),
             ]
-            .map(|code| super::model_picker_message(key(code))),
+            .map(|code| super::choice_picker_message(key(code))),
             [
-                Some(Message::SelectPreviousModel),
-                Some(Message::SelectPreviousModel),
-                Some(Message::SelectNextModel),
-                Some(Message::SelectNextModel),
-                Some(Message::CloseModelPicker),
-                Some(Message::CloseModelPicker),
+                Some(Message::SelectPreviousChoice),
+                Some(Message::SelectPreviousChoice),
+                Some(Message::SelectNextChoice),
+                Some(Message::SelectNextChoice),
+                Some(Message::CloseChoicePicker),
+                Some(Message::CloseChoicePicker),
                 None,
             ]
         );
@@ -2541,11 +2571,38 @@ mod tests {
 
         assert!(super::open_next_evaluation_prompt(&mut model, Some(&run)));
         assert_eq!(model.mode, Mode::Prompt(PromptKind::Revision));
-        assert!(model.prompt.contains("next step's evaluation"));
+        assert!(
+            model.prompt.contains("findings of critique"),
+            "{}",
+            model.prompt
+        );
         assert_eq!(run.nodes[0].status, NodeStatus::Done);
         assert!(
             matches!(model.submit_prompt(), Some(crate::terminal::application::SubmittedPrompt::Revision(note)) if note.contains("complete updated artifact"))
         );
+    }
+
+    #[test]
+    fn fix_request_names_the_review_that_waits_for_a_decision() {
+        let mut run = run_with_nodes(vec![
+            node("implement", NodeStatus::Done),
+            node("review-functionality", NodeStatus::Done),
+            node("review-architecture", NodeStatus::Done),
+        ]);
+        for (step, role) in [(1, "functional-reviewer"), (2, "architecture-reviewer")] {
+            run.nodes[step].role = role.into();
+        }
+        run.cursor = 2;
+        let mut model = Model::default();
+        model.mode = Mode::Gate;
+
+        assert!(super::open_next_evaluation_prompt(&mut model, Some(&run)));
+        assert!(
+            model.prompt.contains("review-architecture"),
+            "{}",
+            model.prompt
+        );
+        assert!(!model.prompt.contains("review-functionality"));
     }
 
     #[test]
@@ -2580,6 +2637,7 @@ mod tests {
             cursor: 0,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
         }
     }
 
@@ -2597,6 +2655,7 @@ mod tests {
             command: None,
             skip_if_no_python_changes: false,
             model: None,
+            effort: None,
         }
     }
 }

@@ -188,6 +188,7 @@ mod tests {
             resume: None,
             schema: None,
             model: None,
+            effort: None,
             env: vec![],
         };
         let mut running = Some(

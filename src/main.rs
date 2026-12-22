@@ -359,6 +359,7 @@ async fn debug_run(
         command: None,
         skip_if_no_python_changes: false,
         model: None,
+        effort: None,
     };
     let mut run = Run {
         id: args.id.clone(),
@@ -373,6 +374,7 @@ async fn debug_run(
             "debug run started",
         )],
         created_at: chrono::Utc::now(),
+        rework: Default::default(),
     };
     repository.save(&run)?;
     let log = repository.run_dir(&args.id).join("events/debug.jsonl");
@@ -384,6 +386,7 @@ async fn debug_run(
             resume: None,
             schema: args.schema,
             model: None,
+            effort: None,
             env: vec![],
         },
         &log,

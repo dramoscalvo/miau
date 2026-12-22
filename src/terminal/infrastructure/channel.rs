@@ -102,6 +102,7 @@ mod tests {
                 summary: "review ready".into(),
             }],
             created_at: Utc.with_ymd_and_hms(2026, 9, 6, 14, 0, 0).unwrap(),
+            rework: Default::default(),
         }
     }
 

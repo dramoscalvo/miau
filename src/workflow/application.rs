@@ -70,12 +70,16 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
             role.push_str(MINIMAL_IMPLEMENTATION_GUIDANCE);
         }
         let spec = self.spec_section(run)?;
+        let evaluation = run
+            .rework
+            .return_to
+            .unwrap_or_else(|| run.cursor.saturating_add(1));
         let feedback = run
             .current()
             .filter(|node| node.attempts > 0)
             .and_then(|_| {
                 run.nodes
-                    .get(run.cursor.saturating_add(1))
+                    .get(evaluation)
                     .filter(|node| node.status == NodeStatus::Done)
             });
         let mut inputs = Vec::new();
@@ -86,10 +90,15 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
                 path.display()
             ));
         }
-        for upstream in run.nodes.iter().take(run.cursor) {
+        for (step, upstream) in run.nodes.iter().enumerate().take(run.cursor) {
             if upstream.status == NodeStatus::Done {
                 let path = self.repository.path(&run.id, &upstream.writes)?;
-                inputs.push(format!("- {}: {}", upstream.name, path.display()));
+                let outdated = if run.is_outdated(step) {
+                    " (validated before the last rework; the code changed after it)"
+                } else {
+                    ""
+                };
+                inputs.push(format!("- {}{outdated}: {}", upstream.name, path.display()));
             }
         }
         if let Some(feedback) = feedback {
@@ -137,6 +146,8 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
             node.attempts += 1;
             (node.agent.clone(), node.name.clone())
         };
+        let cursor = run.cursor;
+        run.rework.outdated.retain(|&step| step != cursor);
         run.channel.push(ChannelEntry::new(
             "you",
             Some(agent),
@@ -220,7 +231,9 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
         let result = match decision {
             Decision::Approve => {
                 run.channel.push(ChannelEntry::new("you", None, "approved"));
-                run.cursor = (run.cursor + 1).min(run.nodes.len());
+                if !run.resume_at_return_point() {
+                    run.cursor = (run.cursor + 1).min(run.nodes.len());
+                }
                 while run
                     .current()
                     .is_some_and(|node| node.status == NodeStatus::Skipped)
@@ -235,6 +248,7 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
                 None
             }
             Decision::Skip => {
+                run.rework.return_to = None;
                 if let Some(node) = run.current_mut() {
                     node.status = NodeStatus::Skipped;
                 }
@@ -274,6 +288,7 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
                 to.status = NodeStatus::Pending;
                 let to = to.name.clone();
                 run.cursor = previous;
+                run.rework.return_to = None;
                 run.channel.push(ChannelEntry::new(
                     "you",
                     None,
@@ -319,9 +334,14 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
         self.repository
             .write_versioned(&run.id, &format!("feedback-{target}.md"), &note)?;
         let name = node.name.clone();
+        let return_to = run
+            .evaluation_of(target)
+            .filter(|&evaluation| evaluation > target + 1);
+        let node = &mut run.nodes[target];
         let agent = node.agent.clone();
         node.status = NodeStatus::Pending;
         run.cursor = target;
+        run.rework.return_to = return_to;
         run.channel.push(ChannelEntry::new(
             "you",
             Some(agent),
@@ -345,6 +365,7 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
             }
         }
         run.cursor = run.nodes.len();
+        run.rework.return_to = None;
         run.channel
             .push(ChannelEntry::new("you", None, "run finished by operator"));
         self.repository.save(run)?;
@@ -377,6 +398,7 @@ mod tests {
             cursor: 1,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
             nodes: vec![
                 Node {
                     name: "plan".into(),
@@ -391,6 +413,7 @@ mod tests {
                     command: None,
                     skip_if_no_python_changes: false,
                     model: None,
+                    effort: None,
                 },
                 Node {
                     name: "critique".into(),
@@ -405,6 +428,7 @@ mod tests {
                     command: None,
                     skip_if_no_python_changes: false,
                     model: None,
+                    effort: None,
                 },
             ],
         }
@@ -510,6 +534,10 @@ mod tests {
                     assert!(
                         prompt.contains("miau ask -- <command> [arguments...]"),
                         "{role}/{agent}: missing operator request rule"
+                    );
+                    assert!(
+                        prompt.contains("Use the `run` form"),
+                        "{role}/{agent}: missing package script rule"
                     );
                     for section in [
                         "## Objective",
@@ -724,6 +752,132 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    /// plan, implement, and two reviews; the architecture review waits for a decision.
+    fn reviewed(root: &Path) -> Run {
+        let mut run = fixture(root);
+        let template = run.nodes[0].clone();
+        run.nodes = [
+            ("plan", "planner"),
+            ("implement", "implementer"),
+            ("review-functionality", "functional-reviewer"),
+            ("review-architecture", "architecture-reviewer"),
+        ]
+        .into_iter()
+        .map(|(name, role)| Node {
+            name: name.into(),
+            role: role.into(),
+            writes: format!("{name}.md"),
+            ..template.clone()
+        })
+        .collect();
+        run.cursor = 3;
+        run
+    }
+
+    #[test]
+    fn approved_rework_returns_to_the_review_that_caused_it() {
+        let root = std::env::temp_dir().join(format!("miau-rework-{}", std::process::id()));
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
+        let mut run = reviewed(&root);
+
+        orchestrator
+            .revisit(&mut run, 1, "Move the rule into the domain.".into())
+            .unwrap();
+        run.nodes[1].status = NodeStatus::Done;
+        orchestrator.decide(&mut run, Decision::Approve).unwrap();
+
+        assert_eq!(
+            (run.cursor, run.nodes[2].status, run.nodes[3].status),
+            (3, NodeStatus::Done, NodeStatus::Pending)
+        );
+        assert!(run.is_outdated(2));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rework_prompt_gives_the_review_that_caused_it_as_feedback() {
+        let root = std::env::temp_dir().join(format!("miau-rework-prompt-{}", std::process::id()));
+        fs::create_dir_all(root.join("roles")).unwrap();
+        fs::write(root.join("roles/implementer.md"), "Implement.").unwrap();
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
+        let mut run = reviewed(&root);
+
+        orchestrator
+            .revisit(&mut run, 1, "Fix the findings.".into())
+            .unwrap();
+        orchestrator.begin(&mut run).unwrap();
+        let prompt = orchestrator.assemble_prompt(&run, None).unwrap();
+
+        let feedback = prompt
+            .lines()
+            .find(|line| line.contains("Revision feedback"))
+            .unwrap_or_default();
+        assert!(feedback.contains("review-architecture.md"), "{feedback}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn review_after_a_rework_sees_which_earlier_review_is_outdated() {
+        let root =
+            std::env::temp_dir().join(format!("miau-rework-outdated-{}", std::process::id()));
+        fs::create_dir_all(root.join("roles")).unwrap();
+        fs::write(root.join("roles/architecture-reviewer.md"), "Review.").unwrap();
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
+        let mut run = reviewed(&root);
+        orchestrator.revisit(&mut run, 1, "Fix.".into()).unwrap();
+        run.nodes[1].status = NodeStatus::Done;
+        orchestrator.decide(&mut run, Decision::Approve).unwrap();
+
+        orchestrator.begin(&mut run).unwrap();
+        let prompt = orchestrator.assemble_prompt(&run, None).unwrap();
+
+        assert!(
+            prompt
+                .lines()
+                .any(|line| line.starts_with("- review-functionality")
+                    && line.contains("before the last rework"))
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rerun_of_an_outdated_review_makes_it_current_again() {
+        let root = std::env::temp_dir().join(format!("miau-rework-rerun-{}", std::process::id()));
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
+        let mut run = reviewed(&root);
+        run.rework.outdated = vec![2];
+
+        orchestrator
+            .revisit(&mut run, 2, "Check again after the rework.".into())
+            .unwrap();
+        orchestrator.begin(&mut run).unwrap();
+
+        assert!(!run.is_outdated(2));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rework_of_a_step_with_other_work_after_it_continues_in_order() {
+        let root = std::env::temp_dir().join(format!("miau-rework-order-{}", std::process::id()));
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
+        let mut run = reviewed(&root);
+
+        orchestrator
+            .revisit(&mut run, 0, "Change the plan.".into())
+            .unwrap();
+        run.nodes[0].status = NodeStatus::Done;
+        orchestrator.decide(&mut run, Decision::Approve).unwrap();
+
+        assert_eq!((run.cursor, run.nodes[1].status), (1, NodeStatus::Pending));
+        assert!(!run.is_outdated(2));
+        let _ = fs::remove_dir_all(root);
+    }
+
     #[test]
     fn approving_plan_returned_from_critique_requeues_critique() {
         let root = std::env::temp_dir().join(format!("miau-forward-{}", std::process::id()));
@@ -743,6 +897,7 @@ mod tests {
             command: None,
             skip_if_no_python_changes: false,
             model: None,
+            effort: None,
         });
         let orchestrator = Orchestrator::new(repo, root.join("roles"));
         orchestrator
@@ -865,6 +1020,7 @@ mod tests {
             command: None,
             skip_if_no_python_changes: false,
             model: None,
+            effort: None,
         });
 
         Orchestrator::new(repo, root.join("roles"))

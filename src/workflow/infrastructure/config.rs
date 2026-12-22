@@ -17,6 +17,10 @@ const DEFAULT_PLANNER_ROLE: &str = include_str!("../../../roles/planner.md");
 const DEFAULT_CRITIC_ROLE: &str = include_str!("../../../roles/critic.md");
 const DEFAULT_IMPLEMENTER_ROLE: &str = include_str!("../../../roles/implementer.md");
 const DEFAULT_REVIEWER_ROLE: &str = include_str!("../../../roles/reviewer.md");
+const DEFAULT_FUNCTIONAL_REVIEWER_ROLE: &str =
+    include_str!("../../../roles/functional-reviewer.md");
+const DEFAULT_ARCHITECTURE_REVIEWER_ROLE: &str =
+    include_str!("../../../roles/architecture-reviewer.md");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigPaths {
@@ -96,6 +100,14 @@ fn ensure_config_at(directory: &Path) -> Result<ConfigPaths, ConfigError> {
     write_default(&roles.join("critic.md"), DEFAULT_CRITIC_ROLE)?;
     write_default(&roles.join("implementer.md"), DEFAULT_IMPLEMENTER_ROLE)?;
     write_default(&roles.join("reviewer.md"), DEFAULT_REVIEWER_ROLE)?;
+    write_default(
+        &roles.join("functional-reviewer.md"),
+        DEFAULT_FUNCTIONAL_REVIEWER_ROLE,
+    )?;
+    write_default(
+        &roles.join("architecture-reviewer.md"),
+        DEFAULT_ARCHITECTURE_REVIEWER_ROLE,
+    )?;
 
     Ok(ConfigPaths {
         agents,
@@ -161,6 +173,27 @@ mod tests {
     }
 
     #[test]
+    fn ensure_config_at_installs_a_role_for_each_default_workflow_step() {
+        let directory = temporary_directory("roles");
+
+        let paths = ensure_config_at(&directory).unwrap();
+
+        let workflow: WorkflowConfig = toml::from_str(DEFAULT_WORKFLOW).unwrap();
+        for role in workflow
+            .nodes
+            .iter()
+            .filter_map(|node| node.role.as_deref())
+        {
+            assert!(
+                paths.roles.join(format!("{role}.md")).is_file(),
+                "missing role {role}"
+            );
+        }
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn ensure_config_at_preserves_existing_configuration() {
         let directory = temporary_directory("preserves");
         fs::create_dir_all(&directory).unwrap();
@@ -174,6 +207,12 @@ mod tests {
         );
 
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn embedded_claude_defaults_to_opus_5_6() {
+        let agents: HashMap<String, AgentConfig> = toml::from_str(DEFAULT_AGENTS).unwrap();
+        assert_eq!(agents["claude"].model(), Some("claude-opus-5-6"));
     }
 
     #[test]
@@ -221,6 +260,22 @@ mod tests {
     }
 
     #[test]
+    fn embedded_claude_allows_every_package_script_but_no_other_package_manager_command() {
+        let agents: HashMap<String, AgentConfig> = toml::from_str(DEFAULT_AGENTS).unwrap();
+        let args = &agents["claude"].args;
+        let allowlist = &args[args.iter().position(|arg| arg == "--allowedTools").unwrap() + 1];
+        for manager in ["pnpm", "npm", "yarn", "bun"] {
+            assert!(
+                allowlist.contains(&format!("Bash({manager} run:*)")),
+                "missing permission for {manager} run"
+            );
+            // The bare form also permits commands such as `install`, `dlx`, and `publish`.
+            assert!(!allowlist.contains(&format!("Bash({manager}:*)")));
+        }
+        assert!(!allowlist.contains("sudo"));
+    }
+
+    #[test]
     fn embedded_claude_allows_project_local_binaries() {
         let agents: HashMap<String, AgentConfig> = toml::from_str(DEFAULT_AGENTS).unwrap();
         let args = &agents["claude"].args;
@@ -259,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn embedded_workflow_shares_one_session_per_agent() {
+    fn embedded_workflow_starts_implementation_and_each_review_fresh() {
         let workflow: WorkflowConfig = toml::from_str(DEFAULT_WORKFLOW).unwrap();
         let groups: Vec<_> = workflow
             .nodes
@@ -278,8 +333,9 @@ mod tests {
             [
                 ("plan", Some("claude"), Some("delivery")),
                 ("critique", Some("codex"), Some("assurance")),
-                ("implement", Some("claude"), Some("delivery")),
-                ("review", Some("codex"), Some("assurance")),
+                ("implement", Some("claude"), None),
+                ("review-functionality", Some("codex"), None),
+                ("review-architecture", Some("codex"), None),
             ]
         );
     }
@@ -292,7 +348,16 @@ mod tests {
             .iter()
             .map(|node| node.name.as_str())
             .collect();
-        assert_eq!(names, ["plan", "critique", "implement", "review"]);
+        assert_eq!(
+            names,
+            [
+                "plan",
+                "critique",
+                "implement",
+                "review-functionality",
+                "review-architecture",
+            ]
+        );
         assert!(workflow.nodes.iter().all(|node| node.command.is_none()));
     }
 }

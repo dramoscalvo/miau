@@ -7,7 +7,7 @@ use crate::{
     execution::application::AgentConfig,
     runs::domain::{Node, NodeStatus, Run},
     terminal::application::{
-        DetailView, Focus, ModelPicker, StepEditor, artifact_review, matching_run,
+        ChoicePicker, DetailView, Focus, StepEditor, StepSetting, artifact_review, matching_run,
     },
     workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
 };
@@ -129,15 +129,19 @@ fn step_model<'a>(node: &'a Node, agents: &'a HashMap<String, AgentConfig>) -> O
         .or_else(|| agents.get(&node.agent).and_then(AgentConfig::model))
 }
 
+/// The effort a step uses, as a label: its own choice, else the configured effort of its agent.
+fn step_effort(node: &Node, agents: &HashMap<String, AgentConfig>) -> Option<String> {
+    node.effort
+        .as_deref()
+        .or_else(|| agents.get(&node.agent).and_then(AgentConfig::effort))
+        .map(|effort| format!("{effort} effort"))
+}
+
 fn node_agent_label(node: &Node, agents: &HashMap<String, AgentConfig>) -> String {
-    let mut label = format!("{} · {}", node.name, node.agent);
-    if let Some(model) = step_model(node, agents) {
-        label.push_str(&format!(" · {model}"));
-    }
-    match agents.get(&node.agent).and_then(AgentConfig::effort) {
-        Some(effort) => format!("{label} · {effort} effort"),
-        None => label,
-    }
+    let mut parts = vec![node.name.clone(), node.agent.clone()];
+    parts.extend(step_model(node, agents).map(str::to_owned));
+    parts.extend(step_effort(node, agents));
+    parts.join(" · ")
 }
 
 fn node_status_style(status: NodeStatus, complete: bool) -> Style {
@@ -248,7 +252,7 @@ pub fn render_run_title_editor(frame: &mut Frame<'_>, area: Rect, draft: &str) {
     render_line_editor(frame, area, ("Title: ", draft), "  Enter save · Esc cancel");
 }
 
-/// Popup with the agent, model, and session of each step of `run`.
+/// Popup with the agent, model, effort, and session of each step of `run`.
 pub fn render_step_editor(
     frame: &mut Frame<'_>,
     run: &Run,
@@ -270,7 +274,7 @@ pub fn render_step_editor(
     );
     let title = format!(" Steps · run {} ", run.id);
     let block = pane::block(&title, true).title_bottom(
-        " ↑↓ step · a agent · m model · s session · Esc close "
+        " ↑↓ step · a agent · m model · e effort · s session · Esc close "
             .dim()
             .into_centered_line(),
     );
@@ -307,20 +311,29 @@ pub fn render_step_editor(
     if let Some(error) = &editor.error {
         frame.render_widget(Paragraph::new(error.as_str()).red(), footer);
     }
-    if let (Some(picker), Some(node)) = (&editor.model_picker, run.nodes.get(editor.selected)) {
-        let configured = agents.get(&node.agent).and_then(AgentConfig::model);
-        render_model_picker(frame, area, (&node.name, configured), picker);
+    if let (Some(picker), Some(node)) = (&editor.picker, run.nodes.get(editor.selected)) {
+        let configured = agents
+            .get(&node.agent)
+            .and_then(|agent| match picker.setting {
+                StepSetting::Model => agent.model(),
+                StepSetting::Effort => agent.effort(),
+            });
+        render_choice_picker(frame, area, (&node.name, configured), picker);
     }
 }
 
-/// List of models for the step `name`, centred over the step popup in `over`.
-fn render_model_picker(
+/// List of models or effort levels for the step `name`, centred over the step popup in `over`.
+fn render_choice_picker(
     frame: &mut Frame<'_>,
     over: Rect,
     (name, configured): (&str, Option<&str>),
-    picker: &ModelPicker,
+    picker: &ChoicePicker,
 ) {
-    const HINT: &str = " ↑↓ model · Enter choose · Esc cancel ";
+    let setting = match picker.setting {
+        StepSetting::Model => "model",
+        StepSetting::Effort => "effort",
+    };
+    let hint = format!(" ↑↓ {setting} · Enter choose · Esc cancel ");
     let labels: Vec<String> = picker
         .choices
         .iter()
@@ -333,7 +346,7 @@ fn render_model_picker(
         })
         .collect();
     let widest = labels.iter().map(|label| label.width()).max().unwrap_or(0);
-    let width = u16::try_from((widest + 6).max(HINT.width() + 2))
+    let width = u16::try_from((widest + 6).max(hint.width() + 2))
         .unwrap_or(u16::MAX)
         .min(frame.area().width);
     let height = u16::try_from(labels.len())
@@ -347,8 +360,11 @@ fn render_model_picker(
         height,
     )
     .intersection(frame.area());
-    let title = format!(" Model · {name} ");
-    let block = pane::block(&title, true).title_bottom(HINT.dim().into_centered_line());
+    let title = match picker.setting {
+        StepSetting::Model => format!(" Model · {name} "),
+        StepSetting::Effort => format!(" Effort · {name} "),
+    };
+    let block = pane::block(&title, true).title_bottom(hint.dim().into_centered_line());
     let inner = block.inner(area);
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
@@ -379,6 +395,7 @@ fn step_row(
     }
     let mut parts = vec![node.agent.clone()];
     parts.extend(step_model(node, agents).map(str::to_owned));
+    parts.extend(step_effort(node, agents));
     parts.push(run.session_source(index).map_or_else(
         || "new session".to_owned(),
         |source| format!("continues {}", run.nodes[source].name),
@@ -615,11 +632,11 @@ fn gate_guidance(run: &Run, viewed_node: usize) -> String {
     } else {
         match node.role.as_str() {
             "planner" => "Check the approach, scope, and acceptance cases.",
-            "critic" | "reviewer" => {
-                "Check findings and evidence; decide which issues need changes before continuing."
-            }
             "implementer" => {
                 "Inspect the code changes and verification results against the accepted plan."
+            }
+            _ if node.is_evaluation() => {
+                "Check findings and evidence; decide which issues need changes before continuing."
             }
             _ => "Check the result, unresolved issues, and verification evidence.",
         }
@@ -637,10 +654,19 @@ fn gate_guidance(run: &Run, viewed_node: usize) -> String {
         ));
     }
     if node.command.is_none() {
-        guidance.push_str(if viewed_node == run.cursor {
-            "r request changes: revise with your feedback. "
+        let return_to = run
+            .evaluation_of(viewed_node)
+            .filter(|&evaluation| evaluation > viewed_node + 1)
+            .and_then(|evaluation| run.nodes.get(evaluation));
+        guidance.push_str(&if viewed_node == run.cursor {
+            "r request changes: revise with your feedback. ".to_owned()
+        } else if let Some(review) = return_to {
+            format!(
+                "r request changes: revisits this step; approval returns to {}. ",
+                review.name
+            )
         } else {
-            "r request changes: revisits this step; later steps will be offered again. "
+            "r request changes: revisits this step; later steps will be offered again. ".to_owned()
         });
         if node.session_id.is_some() {
             guidance.push_str("d discuss: clarify, then update. ");
@@ -652,32 +678,40 @@ fn gate_guidance(run: &Run, viewed_node: usize) -> String {
     guidance
 }
 
-/// One row for each step: name, agent, model, session, status, and duration, in aligned columns.
+/// One row for each step: name, agent, model, effort, session, status, and duration, in aligned
+/// columns.
 fn flow_rows(
     run: &Run,
     (viewed_node, spinner): (usize, usize),
     agents: &HashMap<String, AgentConfig>,
 ) -> Vec<ListItem<'static>> {
-    let columns: Vec<[String; 4]> = run
+    let columns: Vec<[String; 5]> = run
         .nodes
         .iter()
         .enumerate()
         .map(|(index, node)| {
-            let (model, session) = if node.command.is_some() {
-                (String::new(), String::new())
+            let (model, effort, session) = if node.command.is_some() {
+                (String::new(), String::new(), String::new())
             } else {
                 (
                     step_model(node, agents).unwrap_or_default().to_owned(),
+                    step_effort(node, agents).unwrap_or_default(),
                     run.session_source(index).map_or_else(
                         || "new session".to_owned(),
                         |source| format!("continues {}", run.nodes[source].name),
                     ),
                 )
             };
-            [node.name.clone(), node.agent.clone(), model, session]
+            [
+                node.name.clone(),
+                node.agent.clone(),
+                model,
+                effort,
+                session,
+            ]
         })
         .collect();
-    let widths: [usize; 4] = std::array::from_fn(|column| {
+    let widths: [usize; 5] = std::array::from_fn(|column| {
         columns
             .iter()
             .map(|row| row[column].width())
@@ -692,7 +726,7 @@ fn flow_rows(
         .iter()
         .zip(&columns)
         .enumerate()
-        .map(|(index, (node, [name, agent, model, session]))| {
+        .map(|(index, (node, [name, agent, model, effort, session]))| {
             let complete = index < run.cursor;
             let status_style = node_status_style(node.status, complete);
             let marker = if index == run.cursor {
@@ -714,8 +748,16 @@ fn flow_rows(
                 Span::from(pad(name, 0)).bold(),
                 Span::from(pad(agent, 1)).magenta(),
                 Span::from(pad(model, 2)).magenta(),
-                Span::from(pad(session, 3)).dark_gray(),
-                Span::styled(node_status_label(node.status, complete), status_style),
+                Span::from(pad(effort, 3)).magenta(),
+                Span::from(pad(session, 4)).dark_gray(),
+                Span::styled(
+                    if complete && run.is_outdated(index) {
+                        "Before rework"
+                    } else {
+                        node_status_label(node.status, complete)
+                    },
+                    status_style,
+                ),
                 Span::styled(spinner, status_style),
                 Span::from(duration).dark_gray(),
             ]))
@@ -966,7 +1008,9 @@ mod tests {
     use crate::{
         execution::application::AgentConfig,
         runs::domain::{ChannelEntry, Node, NodeStatus, Run},
-        terminal::application::{DetailView, Focus, Message, Model, ModelPicker, StepEditor},
+        terminal::application::{
+            ChoicePicker, DetailView, Focus, Message, Model, StepEditor, StepSetting,
+        },
         workflow::domain::{WorkingTreeChange, WorkingTreeChangeKind},
     };
     use chrono::{TimeZone, Utc};
@@ -991,6 +1035,64 @@ mod tests {
         assert!(super::gate_guidance(&run, 1).contains("failed"));
         run.nodes[1].status = NodeStatus::Running;
         assert!(super::gate_guidance(&run, 1).is_empty());
+    }
+
+    /// implement, a passed review, and a review that waits for a decision.
+    fn run_with_two_reviews() -> Run {
+        let mut run = run_with_status(NodeStatus::Done);
+        run.nodes[0].name = "implement".into();
+        run.nodes[0].role = "implementer".into();
+        run.nodes.push(Node {
+            name: "review-architecture".into(),
+            role: "architecture-reviewer".into(),
+            ..run.nodes[1].clone()
+        });
+        run.cursor = 2;
+        run
+    }
+
+    #[test]
+    fn gate_guidance_says_that_a_rework_returns_to_the_waiting_review() {
+        let run = run_with_two_reviews();
+        assert!(super::gate_guidance(&run, 0).contains("approval returns to review-architecture"));
+        assert!(!super::gate_guidance(&run, 1).contains("approval returns"));
+    }
+
+    #[test]
+    fn outdated_review_shows_that_it_was_validated_before_the_rework() {
+        let mut run = run_with_two_reviews();
+        run.rework.outdated = vec![1];
+        let mut terminal = Terminal::new(TestBackend::new(100, 15)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render(
+                    frame,
+                    frame.area(),
+                    FlowView {
+                        run: Some(&run),
+                        viewed_node: 0,
+                        artifact: "",
+                        stream: &[],
+                        scroll: 0,
+                        focus: Focus::Flow,
+                        spinner: 0,
+                        activity: "",
+                        detail_view: DetailView::Artifact,
+                        working_tree: WorkingTreeView::empty(),
+                        agents: &agent_configs(),
+                    },
+                );
+            })
+            .unwrap();
+
+        let row = |y: u16| {
+            (0..100)
+                .map(|x| terminal.backend().buffer()[(x, y)].symbol())
+                .collect::<String>()
+        };
+        assert!(row(2).contains("Before rework"), "{:?}", row(2));
+        assert!(!row(1).contains("Before rework"), "{:?}", row(1));
     }
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
@@ -1023,6 +1125,7 @@ mod tests {
                     command: None,
                     skip_if_no_python_changes: false,
                     model: None,
+                    effort: None,
                 },
                 Node {
                     name: "review".into(),
@@ -1037,6 +1140,7 @@ mod tests {
                     command: None,
                     skip_if_no_python_changes: false,
                     model: None,
+                    effort: None,
                 },
             ],
             cursor: 1,
@@ -1047,6 +1151,7 @@ mod tests {
                 summary: "review needs attention".into(),
             }],
             created_at: Utc.with_ymd_and_hms(2026, 9, 4, 10, 0, 0).unwrap(),
+            rework: Default::default(),
         }
     }
 
@@ -1062,6 +1167,7 @@ mod tests {
                 schema_args: vec![],
                 discuss_args: vec![],
                 models: vec![],
+                efforts: vec![],
                 parser: "codex".into(),
             },
         )])
@@ -1101,6 +1207,22 @@ mod tests {
         assert_eq!(
             node_agent_label(node, &HashMap::new()),
             "review · codex · gpt-5.6"
+        );
+    }
+
+    #[test]
+    fn agent_label_shows_the_effort_chosen_for_the_step() {
+        use super::node_agent_label;
+        let mut run = run_with_status(NodeStatus::Running);
+        run.nodes[1].effort = Some("xhigh".into());
+        let node = &run.nodes[run.cursor];
+        assert_eq!(
+            node_agent_label(node, &agent_configs()),
+            "review · codex · xhigh effort"
+        );
+        assert_eq!(
+            node_agent_label(node, &HashMap::new()),
+            "review · codex · xhigh effort"
         );
     }
 
@@ -1234,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn step_editor_shows_agent_model_and_session_of_each_step() {
+    fn step_editor_shows_agent_model_effort_and_session_of_each_step() {
         let mut run = run_with_status(NodeStatus::Pending);
         run.nodes[1].attempts = 0;
         run.nodes[1].model = Some("gpt-5.6".into());
@@ -1244,19 +1366,20 @@ mod tests {
             ..run.nodes[1].clone()
         });
         run.nodes[1].session_group = Some("review".into());
+        run.nodes[2].effort = Some("xhigh".into());
         let editor = StepEditor {
             selected: 1,
-            model_picker: None,
-            error: Some("the step has started; only its model can change".into()),
+            picker: None,
+            error: Some("the step has started; only its model and effort can change".into()),
         };
         let text = step_editor_text(&run, &editor);
         for expected in [
             "Steps · run 014",
             "plan    claude · new session · started",
-            "> review  codex · gpt-5.6 · new session",
-            "polish  codex · gpt-5.6 · continues review",
-            "the step has started; only its model can change",
-            "a agent · m model · s session · Esc close",
+            "> review  codex · gpt-5.6 · medium effort · new session",
+            "polish  codex · gpt-5.6 · xhigh effort · continues review",
+            "the step has started; only its model and effort can change",
+            "a agent · m model · e effort · s session · Esc close",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in {text}");
         }
@@ -1269,7 +1392,8 @@ mod tests {
         agents.get_mut("codex").unwrap().args = vec!["--model".into(), "gpt-6.2-sol".into()];
         let editor = StepEditor {
             selected: 1,
-            model_picker: Some(ModelPicker {
+            picker: Some(ChoicePicker {
+                setting: StepSetting::Model,
                 choices: vec!["gpt-6.2-sol".into(), "gpt-6.2-astra".into()],
                 selected: 1,
             }),
@@ -1285,6 +1409,33 @@ mod tests {
             "gpt-6.2-sol (default)",
             "> gpt-6.2-astra",
             "Enter choose · Esc cancel",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in {text}");
+        }
+    }
+
+    #[test]
+    fn step_editor_lists_the_efforts_and_marks_the_configured_one() {
+        let run = run_with_status(NodeStatus::Pending);
+        let editor = StepEditor {
+            selected: 1,
+            picker: Some(ChoicePicker {
+                setting: StepSetting::Effort,
+                choices: vec!["low".into(), "medium".into(), "high".into()],
+                selected: 2,
+            }),
+            error: None,
+        };
+        let mut terminal = Terminal::new(TestBackend::new(70, 12)).unwrap();
+        terminal
+            .draw(|frame| render_step_editor(frame, &run, &editor, &agent_configs()))
+            .unwrap();
+        let text = buffer_text(&terminal);
+        for expected in [
+            "Effort · review",
+            "medium (default)",
+            "> high",
+            "↑↓ effort · Enter choose · Esc cancel",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in {text}");
         }
@@ -1489,11 +1640,13 @@ mod tests {
                     command: None,
                     skip_if_no_python_changes: false,
                     model: None,
+                    effort: None,
                 })
                 .collect(),
             cursor: 0,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
         };
         let mut terminal = Terminal::new(TestBackend::new(50, 15)).unwrap();
 
@@ -1674,9 +1827,10 @@ mod tests {
     }
 
     #[test]
-    fn flow_rows_show_the_model_and_session_of_each_step() {
+    fn flow_rows_show_the_model_effort_and_session_of_each_step() {
         let mut run = run_with_status(NodeStatus::Pending);
         run.nodes[1].model = Some("gpt-5.6".into());
+        run.nodes[1].effort = Some("xhigh".into());
         run.nodes[1].session_group = Some("review".into());
         run.nodes.push(Node {
             name: "polish".into(),
@@ -1716,15 +1870,15 @@ mod tests {
         for (y, expected) in [
             (
                 1,
-                "  plan    claude           new session       Complete 8.0s",
+                "  plan    claude                         new session       Complete 8.0s",
             ),
             (
                 2,
-                "> review  codex   gpt-5.6  new session       Ready 38.0s",
+                "> review  codex   gpt-5.6  xhigh effort  new session       Ready 38.0s",
             ),
             (
                 3,
-                "  polish  codex   gpt-5.6  continues review  Ready 38.0s",
+                "  polish  codex   gpt-5.6  xhigh effort  continues review  Ready 38.0s",
             ),
         ] {
             assert!(

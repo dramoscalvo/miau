@@ -19,6 +19,12 @@ use case. Prompt assembly reads role/spec/artifact content through repository
 ports. Severity and likelihood in critique/review output are presentation data only; they must
 never control a transition.
 
+A rework returns to the review that caused it. `Run::evaluation_of` selects the waiting
+review when only completed reviews are between it and the revisited step; `revisit`
+stores it in `Run::rework`, and approval of the reworked step moves the cursor there.
+The reviews in between keep their artifacts and are recorded as outdated until they
+run again. Only the human's revisit and approval move the cursor; findings never do.
+
 Working-tree inspection is exposed through the workflow application's
 `WorkingTreeRepository` port. Git status parsing and diff process execution live
 in workflow infrastructure, while the terminal consumes only normalized change

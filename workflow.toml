@@ -15,13 +15,17 @@ writes = "critique.md"
 [[nodes]]
 name = "implement"
 agent = "claude"
-session_group = "delivery"
 role = "implementer"
 writes = "implementation.md"
 
 [[nodes]]
-name = "review"
+name = "review-functionality"
 agent = "codex"
-session_group = "assurance"
-role = "reviewer"
-writes = "review.md"
+role = "functional-reviewer"
+writes = "review-functionality.md"
+
+[[nodes]]
+name = "review-architecture"
+agent = "codex"
+role = "architecture-reviewer"
+writes = "review-architecture.md"

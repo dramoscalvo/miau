@@ -104,7 +104,10 @@ impl ConfiguredAdapter {
             .replace("{session}", req.resume.as_deref().unwrap_or_default())
             .replace(
                 "{effort}",
-                self.config.effort.as_deref().unwrap_or_default(),
+                req.effort
+                    .as_deref()
+                    .or(self.config.effort.as_deref())
+                    .unwrap_or_default(),
             )
             .replace(
                 "{schema}",
@@ -130,6 +133,32 @@ impl ConfiguredAdapter {
         }
     }
 
+    /// Replace a literal `--effort` value or Codex `model_reasoning_effort` override, or add the
+    /// option of the parser before the prompt. A configuration with `{effort}` needs no change.
+    fn apply_effort(&self, args: &mut Vec<String>, effort: &str, prompt: &str) {
+        if self.config.args.iter().any(|a| a.contains("{effort}")) {
+            return;
+        }
+        let codex_override = format!("model_reasoning_effort=\"{effort}\"");
+        if let Some(at) = args.iter().position(|a| a == "--effort")
+            && at + 1 < args.len()
+        {
+            args[at + 1] = effort.to_owned();
+        } else if let Some(at) = args
+            .iter()
+            .position(|a| a.starts_with("model_reasoning_effort="))
+        {
+            args[at] = codex_override;
+        } else {
+            let option = match self.parser {
+                Parser::Claude(_) => ["--effort".to_owned(), effort.to_owned()],
+                Parser::Codex(_) => ["-c".to_owned(), codex_override],
+            };
+            let at = args.iter().position(|a| a == prompt).unwrap_or(args.len());
+            args.splice(at..at, option);
+        }
+    }
+
     fn expanded_args(&self, req: &Request) -> Vec<String> {
         let mut output: Vec<_> = self
             .config
@@ -139,6 +168,9 @@ impl ConfiguredAdapter {
             .collect();
         if let Some(model) = &req.model {
             Self::apply_model(&mut output, model, &req.prompt);
+        }
+        if let Some(effort) = &req.effort {
+            self.apply_effort(&mut output, effort, &req.prompt);
         }
         let prompt_at = output
             .iter()
@@ -351,6 +383,7 @@ mod tests {
             schema_args: vec!["--output-schema".into(), "{schema}".into()],
             discuss_args: vec![],
             models: vec![],
+            efforts: vec![],
             parser: "codex".into(),
         }
     }
@@ -364,6 +397,7 @@ mod tests {
             resume: Some("thread-1".into()),
             schema: Some("schema.json".into()),
             model: None,
+            effort: None,
             env: vec![],
         });
         assert_eq!(
@@ -394,6 +428,7 @@ mod tests {
             resume: None,
             schema: None,
             model: None,
+            effort: None,
             env: vec![],
         });
 
@@ -411,6 +446,7 @@ mod tests {
             resume: None,
             schema: None,
             model: Some(model.into()),
+            effort: None,
             env: vec![],
         }
     }
@@ -443,6 +479,95 @@ mod tests {
         );
     }
 
+    fn effort_request(effort: &str) -> Request {
+        Request {
+            effort: Some(effort.into()),
+            model: None,
+            ..work_request("unused")
+        }
+    }
+
+    #[test]
+    fn step_effort_fills_the_effort_placeholder() {
+        let mut config = codex_config();
+        config.effort = Some("medium".into());
+        config.args.splice(
+            1..1,
+            ["-c".into(), "model_reasoning_effort=\"{effort}\"".into()],
+        );
+        let adapter = ConfiguredAdapter::new("codex", config).unwrap();
+
+        let command = adapter.command(&effort_request("xhigh"));
+
+        assert_eq!(
+            command.args,
+            [
+                "exec",
+                "-c",
+                "model_reasoning_effort=\"xhigh\"",
+                "--json",
+                "work"
+            ]
+        );
+    }
+
+    #[test]
+    fn step_effort_replaces_a_literal_configured_effort() {
+        let mut claude = codex_config();
+        claude.parser = "claude".into();
+        claude.args = vec![
+            "--effort".into(),
+            "high".into(),
+            "-p".into(),
+            "{prompt}".into(),
+        ];
+        let adapter = ConfiguredAdapter::new("claude", claude).unwrap();
+        assert_eq!(
+            adapter.command(&effort_request("max")).args,
+            ["--effort", "max", "-p", "work"]
+        );
+
+        let mut codex = codex_config();
+        codex
+            .args
+            .splice(1..1, ["-c".into(), "model_reasoning_effort='low'".into()]);
+        let adapter = ConfiguredAdapter::new("codex", codex).unwrap();
+        assert_eq!(
+            adapter.command(&effort_request("high")).args,
+            [
+                "exec",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+                "--json",
+                "work"
+            ]
+        );
+    }
+
+    #[test]
+    fn step_effort_is_added_before_the_prompt_without_a_configured_effort() {
+        let adapter = ConfiguredAdapter::new("codex", codex_config()).unwrap();
+        assert_eq!(
+            adapter.command(&effort_request("high")).args,
+            [
+                "exec",
+                "--json",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+                "work"
+            ]
+        );
+
+        let mut claude = codex_config();
+        claude.parser = "claude".into();
+        claude.args = vec!["-p".into(), "{prompt}".into()];
+        let adapter = ConfiguredAdapter::new("claude", claude).unwrap();
+        assert_eq!(
+            adapter.command(&effort_request("max")).args,
+            ["-p", "--effort", "max", "work"]
+        );
+    }
+
     #[tokio::test]
     async fn killed_process_emits_failure() {
         let log = std::env::temp_dir().join(format!("miau-kill-{}.jsonl", std::process::id()));
@@ -452,6 +577,7 @@ mod tests {
             resume: None,
             schema: None,
             model: None,
+            effort: None,
             env: vec![],
         };
         let mut running = spawn(

@@ -36,6 +36,7 @@ impl Fixture {
             cursor: 0,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
             nodes: vec![Node {
                 name: "plan".into(),
                 agent: "fake".into(),
@@ -49,6 +50,7 @@ impl Fixture {
                 command: None,
                 skip_if_no_python_changes: false,
                 model: None,
+                effort: None,
             }],
         };
         app.repository.save(&run).unwrap();

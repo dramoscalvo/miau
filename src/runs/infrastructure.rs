@@ -225,6 +225,7 @@ mod tests {
             cursor: 0,
             channel: vec![],
             created_at: Utc::now(),
+            rework: Default::default(),
         }
     }
     #[test]

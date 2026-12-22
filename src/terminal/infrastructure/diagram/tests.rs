@@ -154,6 +154,7 @@ fn diagram_disk_reload_and_source_selection_preserve_persisted_run() {
         cursor: 0,
         channel: vec![],
         created_at: Utc::now(),
+        rework: Default::default(),
         nodes: vec![Node {
             name: "plan".into(),
             agent: "codex".into(),
@@ -167,6 +168,7 @@ fn diagram_disk_reload_and_source_selection_preserve_persisted_run() {
             command: None,
             skip_if_no_python_changes: false,
             model: None,
+            effort: None,
         }],
     };
     app.repository.save(&run).unwrap();

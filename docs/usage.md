@@ -21,26 +21,29 @@ leading `#` characters and limited to 80 columns. Press `t` on the run list to s
 the bottom bar; Enter saves it to `state.json`, Esc discards the change, and saving a blank title removes it. Runs
 created before titles existed stay untitled until you name them with `t`.
 
-Each run can also set the agent, model, and session of each step. Press `m` on the run list, or in an open run that
-waits for a decision, to open the step popup. It shows one row for each step, for example
-`implement  claude · claude-fable-5-2 · new session`. Use Up/Down or `j`/`k` to select a step, then:
+Each run can also set the agent, model, effort, and session of each step. Press `m` on the run list, or in an open run
+that waits for a decision, to open the step popup. It shows one row for each step, for example
+`implement  claude · claude-fable-5-2 · high effort · new session`. Use Up/Down or `j`/`k` to select a step, then:
 
-- `a` gives the step to the next agent in `agents.toml`. The step then uses the configured model of that agent in a new
-  session.
+- `a` gives the step to the next agent in `agents.toml`. The step then uses the configured model and effort of that
+  agent in a new session.
 - `m` or Enter opens the list of models for the agent of the step. Use Up/Down or `j`/`k` to select a model, Enter
   to choose it, and Esc or `q` to close the list. The model from `agents.toml` shows `(default)`; choose it to return
   the step to the configured model. See [Configuration](configuration.md) for the models in the list.
+- `e` opens the list of effort levels for the agent of the step. It works like the list of models. The effort from
+  `agents.toml` shows `(default)`.
 - `s` changes the session: a new session, or `continues <step>` for each earlier session of the same agent.
 
-Esc closes the popup. miau saves each change to `state.json` immediately. A step can continue only a session of the
-same agent, so the default `plan` and `implement` steps share a session until you give `implement` a new session or
-another agent. After a step starts, only its model can change, because its session belongs to its agent. A new model
-applies when the step starts again, also when it resumes its session. Discussions (`d`) use `discuss_args` without a
-model. miau does not check model names; the agent CLI reports a model that it does not know.
+Esc closes the popup. miau saves each change to `state.json` immediately. The default `implement` step starts a new
+session. You can choose `continues plan` when both steps use the same agent. After a step starts, only its model and
+effort can change, because its session belongs to its agent. A new model or effort applies when the step starts again,
+also when it resumes its session. Discussions (`d`) use `discuss_args` without a model or effort. The agent CLI
+reports unknown model names and effort levels.
 
-The Flow list of an open run also shows these settings, in aligned columns: step, agent, model, session, status, and
-duration, for example `implement  claude  claude-fable-5-2  continues plan  Ready`. Command steps leave the model and
-session columns blank. When no step has a model, the model column is not shown.
+The Flow list of an open run also shows these settings, in aligned columns: step, agent, model, effort, session,
+status, and duration, for example `implement  claude  claude-fable-5-2  high effort  new session  Ready`. Command
+steps leave the model, effort, and session columns blank. When no step has a model or an effort, that column is not
+shown. The run list and the selected-run summary show the model and effort of the current step.
 
 The bottom bar shows the main actions for the current screen. Press `?` to open the full shortcut popup, or `F1`
 while typing in a prompt. Scroll help with Up/Down or Page Up/Page Down; `Esc`, `?`, or `F1` closes it. Help leaves
@@ -73,12 +76,28 @@ and add a case for an empty input.” You do not need to create a custom feedbac
 in its run directory as `feedback-N.md` (N is the zero-based step index), with numbered versions for later requests.
 These preserve the full text; the activity channel shows only a short summary. Unsent drafts are not persisted.
 
-Press uppercase `E` on a completed or failed agent step to request fixes based on the following step's evaluation.
-For example, select the planner after its critique finishes and press `E`. This opens Request changes with a ready-made
-request to read the evaluation and revise the selected step's result. Press Enter to send, edit the request first with
-`i`, or press Esc to cancel. The following step must be completed and no agent may be running. The agent reads the
-evaluation artifact from disk through the existing revision feedback reference. This action does not approve a step;
-the revised result returns for human review.
+Press uppercase `E` on a completed or failed agent step to request fixes based on its evaluation. For example, select
+the planner after its critique finishes and press `E`. This opens Request changes with a ready-made request that names
+the evaluation and asks the agent to revise the selected step's result. Press Enter to send, edit the request first
+with `i`, or press Esc to cancel. A completed evaluation must follow the step and no agent may be running. The agent
+reads the evaluation artifact from disk through the existing revision feedback reference. This action does not approve
+a step; the revised result returns for human review.
+
+### Rework returns to the review that caused it
+
+The evaluation of a step is normally the step that follows it. When a review waits for your decision and only completed
+reviews are between it and the selected step, the waiting review is the evaluation instead. For example, in the default
+workflow, the architecture review finds a problem after the functional review passed. Select the implementer and press
+`E` or `r`: the request gives the architecture review as feedback, and the gate guidance says that approval returns to
+`review-architecture`. When you approve the reworked implementation, miau starts the architecture review again and does
+not run the functional review again.
+
+A review that approval skips keeps its result and shows **Before rework** in the flow list. Its artifact examined code
+that has changed since then, and later agents see that mark in their upstream artifact list. If the rework changed
+behavior, select that review and press `r` to run it again; the mark goes away when the review starts. Skip, return to
+the previous step, or finish the run clears a pending return point. A step is a review when its role name contains
+`critic` or `review`. If a step that is not a review is between, such as the implementer after a plan revision, approval
+continues in order and later steps are offered again.
 
 Decision answers have a dedicated view and persisted drafts. Whenever a selected step's artifact contains open
 decisions, **Decisions** opens by default. Use Up/Down or `j`/`k` to select a question and Enter to edit its answer.

@@ -18,6 +18,11 @@ refused: respect the stated reason and do not ask again for the same thing. Exit
 (the operator could not be reached) mean the command did not run: report it as not run and put the need in an open
 decision. Never claim that such a command ran.
 
+You may run any script that the task needs from the project's `package.json` without asking. Use the `run` form with
+the project's package manager, for example `pnpm run <script>`, because the short form `pnpm <script>` may be refused.
+Change to the directory of that `package.json` first instead of using options such as `--filter` or `-C`. When a script
+needs `sudo`, ask the operator to run it with `miau ask`.
+
 Return one Markdown artifact, starting with exactly `# Review`, followed later
 by exactly `# Handoff` on its own line. Use these sections even with a custom role.
 Do not prepend YAML frontmatter; run metadata is already persisted by miau.
@@ -85,6 +90,26 @@ Do not invent numerical probabilities. Consider severity and likelihood together
 operator; keep both visible, including severe issues with low or unknown likelihood. State when no findings exist,
 what was inspected, and any verification limitations. Custom roles should use the feature
 structure when specifying or delivering behavior, or the findings structure when assessing it.
+
+When you review an implementation (not when you critique a plan), these review rules also apply:
+
+- Limit repository changes to tests and necessary test fixtures. Do not change production code, configuration,
+  dependencies, or unrelated files, and do not implement fixes. These limits take precedence over any usual
+  requirement to implement a fix and finish with passing checks.
+- When a finding's evidence is a regression test, add or update a focused deterministic test that asserts the
+  intended behavior and fails on the current implementation. Run it and confirm that it fails because of the reported
+  defect, rather than a compilation error, missing dependency, or unrelated failure. Use local fixtures or fakes;
+  never call real external services or agent CLIs. If an existing test already reproduces the defect, run and
+  reference it instead of adding a duplicate.
+- Leave the regression tests failing for the implementer. Do not ignore them, weaken assertions, or mark the
+  failure as expected to make checks pass.
+- In Verification, map each finding to its evidence: the test path and name, the exact command, and the observed
+  failure, or the cited rule with its file and line. In Handoff, tell the implementer which findings to address and
+  which failing tests to make pass.
+- If you cannot support a finding with the evidence your role asks for, explain the limitation and the missing
+  evidence. Do not claim that an unrun test failed, and do not force an artificial failure.
+- Earlier reviews in the upstream artifacts that are marked as validated before the last rework examined code that
+  has changed since then. Do not treat their conclusions as current.
 
 Human decisions remain with the operator. Put any required decisions directly in Review
 using the decision format below, before the feature sections or findings so blockers are
