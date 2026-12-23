@@ -129,6 +129,14 @@ low for unlikely issues requiring unusual conditions, or unknown when evidence i
 identify missing information or verification. These qualitative ratings help you prioritize findings; they never approve,
 reject, or advance a workflow step. The shared output contract supplies this guidance even for existing customized roles.
 
+A critique reports only problems that require a change to the plan: a realistic trigger, supported by inspected evidence,
+that makes the plan miss the requested outcome or break something that works today. Small problems qualify with low
+severity. By default it leaves out existing problems, hardening, extra test scenarios, and alternative designs, but it
+reports one when evidence shows a concrete effect on the outcome or on working behavior. A critique without findings
+is a normal result. A critique of a revised plan checks the earlier findings first and does not start a new search for
+minor issues. These rules are also in the shared output contract, and they take precedence over a critic role that asks
+for a broader list.
+
 The output contract includes this decision format:
 
 ```markdown

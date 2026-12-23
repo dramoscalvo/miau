@@ -19,6 +19,8 @@ use thiserror::Error;
 
 const MINIMAL_IMPLEMENTATION_GUIDANCE: &str =
     "Look for the minimal implementation needed to achieve the goal.";
+const CRITIQUE_SCOPE_GUIDANCE: &str =
+    "Judge the plan against the minimal implementation that achieves the goal.";
 
 pub trait WorkingTreeRepository {
     fn changes(&self, project: &Path) -> io::Result<Vec<WorkingTreeChange>>;
@@ -65,9 +67,14 @@ impl<R: RunRepository + ArtifactRepository + TextRepository> Orchestrator<R> {
         let node = run.current().ok_or(OrchestratorError::NoCurrentNode)?;
         let role_path = self.roles_dir.join(format!("{}.md", node.role));
         let mut role = self.repository.read_text(&role_path)?;
-        if matches!(node.name.as_str(), "plan" | "critique") {
+        let guidance = match node.name.as_str() {
+            "plan" => Some(MINIMAL_IMPLEMENTATION_GUIDANCE),
+            "critique" => Some(CRITIQUE_SCOPE_GUIDANCE),
+            _ => None,
+        };
+        if let Some(guidance) = guidance {
             role.push_str("\n\n");
-            role.push_str(MINIMAL_IMPLEMENTATION_GUIDANCE);
+            role.push_str(guidance);
         }
         let spec = self.spec_section(run)?;
         let evaluation = run
@@ -653,20 +660,35 @@ mod tests {
     }
 
     #[test]
-    fn critique_prompt_requests_the_minimal_implementation_for_the_goal() {
+    fn critique_prompt_bounds_findings_to_the_goal_on_initial_and_resumed_attempts() {
         let root =
             std::env::temp_dir().join(format!("miau-critique-prompt-{}", std::process::id()));
         fs::create_dir_all(root.join("roles")).unwrap();
         fs::write(root.join("roles/critic.md"), "Critique the plan.").unwrap();
-        let repo = FileRepository::new(root.join("runs"));
-        repo.write("001", "plan.md", "A plan").unwrap();
+        let orchestrator =
+            Orchestrator::new(FileRepository::new(root.join("runs")), root.join("roles"));
 
-        let prompt = Orchestrator::new(repo, root.join("roles"))
-            .assemble_prompt(&fixture(&root), None)
-            .unwrap();
-
-        assert!(prompt.contains("Look for the minimal implementation needed to achieve the goal."));
-        let _ = fs::remove_dir_all(root);
+        for attempts in [1, 2] {
+            let mut run = fixture(&root);
+            run.nodes[1].attempts = attempts;
+            let prompt = orchestrator.assemble_prompt(&run, None).unwrap();
+            for requirement in [
+                "Judge the plan against the minimal implementation that achieves the goal.",
+                "When you critique a plan (not when you review an implementation)",
+                "Report a finding only when all of these are true",
+                "Usually leave out the items below.",
+                "A small problem that meets these conditions is a valid finding.",
+                "No findings is a valid and useful result",
+                "When you critique a revised plan",
+            ] {
+                assert!(
+                    prompt.contains(requirement),
+                    "attempt {attempts}: missing {requirement}"
+                );
+            }
+            assert!(!prompt.contains(MINIMAL_IMPLEMENTATION_GUIDANCE));
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

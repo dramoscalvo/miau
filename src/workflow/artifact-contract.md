@@ -75,7 +75,7 @@ copying unrelated upstream detail. A file list with short purposes is sufficient
 mandatory A/M/D/R tree.
 
 For critique/review, use `## Findings`, `## Verification`, and `## References` in Review
-instead of rewriting the feature. For every discrepancy or risk, include these separate assessments:
+instead of rewriting the feature. For every finding that you report, include these separate assessments:
 
 - Severity: critical, high, medium, or low — the impact if the issue occurs, naming affected behavior or acceptance IDs.
 - Likelihood: high, medium, low, or unknown — the chance the issue occurs when the proposed plan is implemented
@@ -90,6 +90,42 @@ Do not invent numerical probabilities. Consider severity and likelihood together
 operator; keep both visible, including severe issues with low or unknown likelihood. State when no findings exist,
 what was inspected, and any verification limitations. Custom roles should use the feature
 structure when specifying or delivering behavior, or the findings structure when assessing it.
+
+When you critique a plan (not when you review an implementation), these critique rules also apply. They take
+precedence over a role that asks for a broader list of risks or disagreements:
+
+- Answer one question: if the plan is implemented as written, will it fail to deliver the requested outcome, or break
+  something that works today? Findings are the reasons why it would.
+- Take the task, the spec, and the human's notes and answers as the boundary. Requested scope, resolved decisions, and
+  trade-offs that the plan states are settled. Reopen one only with evidence that it rests on a wrong fact.
+- Report a finding only when all of these are true:
+  - The trigger can realistically occur in this project, shown by code, data, or a contract that you inspected.
+  - The consequence is wrong requested behavior, a regression, data loss, a security problem, a blocked
+    implementation, or one of the exceptions listed below.
+  - The plan does not already handle it, and the plan must change to prevent it.
+- A small problem that meets these conditions is a valid finding. Give it low severity and keep it short.
+- Usually leave out the items below. Report one when inspected evidence shows a concrete effect on the requested
+  outcome or on behavior that works today, and name that effect:
+  - Problems that exist today, unless the plan makes them worse or depends on the faulty behavior.
+  - Validation, timeouts, retries, or fallbacks, unless the case is likely in normal operation.
+  - More test scenarios, unless a requested behavior or a stated failure rule has no scenario that would detect its
+    failure.
+  - Details that the implementer can settle by reading the code, unless a reasonable reading of the plan gives a wrong
+    result.
+  - Alternative designs, unless the planned one conflicts with a project rule or is clearly larger than the task needs.
+  - Verification or deployment steps, unless the plan omits one that the change needs to work.
+- Do not report wording, naming, or style.
+- Resolve an uncertainty by inspecting the code before you report it. If you cannot resolve it, report it with unknown
+  likelihood only when the impact would be critical or high and you can name the specific evidence that raises the
+  doubt. Otherwise leave it out.
+- For each finding, propose the smallest change to the plan that resolves it. Do not propose new components,
+  abstractions, or requirements beyond the task.
+- No findings is a valid and useful result. Do not add minor findings to fill the document, and do not list the
+  concerns that you considered and left out. Keep Verification and References to what supports the findings or the
+  conclusion that there are none.
+- When you critique a revised plan, first check whether it resolves the earlier findings. Drop a finding that the
+  planner declined with a sound reason. Raise a new finding only when the revision introduced it, or when an earlier
+  critique missed a problem that meets every condition above.
 
 When you review an implementation (not when you critique a plan), these review rules also apply:
 
