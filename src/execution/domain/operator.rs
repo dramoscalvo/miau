@@ -58,11 +58,17 @@ pub fn command_line(argv: &[String]) -> String {
         .join(" ")
 }
 
+/// The command line that runs a request.
+pub fn answer_command(id: u32) -> String {
+    format!("miau op {id}")
+}
+
 /// The request and the exact command lines that answer it, for the operator.
 pub fn summary(request: &OperatorRequest) -> String {
     let OperatorRequest { id, argv, cwd, .. } = request;
+    let answer = answer_command(*id);
     format!(
-        "[{id}] {}\n    in {}\n    run it:    miau op {id}\n    refuse it: miau op {id} --deny \"reason\"",
+        "[{id}] {}\n    in {}\n    run it:    {answer}\n    refuse it: {answer} --deny \"reason\"",
         command_line(argv),
         cwd.display()
     )

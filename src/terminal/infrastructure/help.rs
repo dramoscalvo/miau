@@ -41,7 +41,7 @@ pub fn operator_request_text(requests: &[OperatorRequest]) -> Option<String> {
         count => format!(" (+{count} more)"),
     };
     Some(format!(
-        "agent waits{more} · press ! then type `miau op {}` to run: {}",
+        "agent waits{more} · press ! then run `miau op {}` for: {}",
         first.id,
         command_line(&first.argv)
     ))
@@ -377,7 +377,7 @@ mod tests {
         assert_eq!(super::operator_request_text(&[]), None);
         assert_eq!(
             super::operator_request_text(&[request(3, "docker"), request(4, "true")]).as_deref(),
-            Some("agent waits (+1 more) · press ! then type `miau op 3` to run: sudo docker")
+            Some("agent waits (+1 more) · press ! then run `miau op 3` for: sudo docker")
         );
     }
 

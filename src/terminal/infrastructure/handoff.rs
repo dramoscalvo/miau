@@ -3,10 +3,11 @@
 //! The TUI never enables mouse capture, so the terminal keeps its native text
 //! selection and copy behaviour.
 
+use super::prefill::prefill;
 use crate::execution::{
     domain::{
         Event,
-        operator::{OperatorRequest, summary},
+        operator::{OperatorRequest, answer_command, summary},
     },
     infrastructure::{RunningAgent, operator::DIR_ENV},
 };
@@ -64,6 +65,7 @@ pub fn suspend(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> io::Result<
 ///
 /// The caller must suspend the terminal first and keep draining agent events
 /// with [`next_shell_wait`] so a running agent never blocks on a full pipe.
+/// The oldest waiting request is placed on the prompt, but never run.
 pub fn spawn_shell(
     terminal: &mut Terminal<CrosstermBackend<Stdout>>,
     cwd: &Path,
@@ -83,13 +85,25 @@ pub fn spawn_shell(
             cwd.display()
         ))
     )?;
-    let mut command = tokio::process::Command::new(shell);
+    let mut command = tokio::process::Command::new(&shell);
     if let Some((directory, requests)) = operator {
         execute!(
             terminal.backend_mut(),
             Print(operator_notice(requests).replace('\n', "\r\n"))
         )?;
         command.env(DIR_ENV, directory);
+        if let Some(request) = requests.first() {
+            let line = answer_command(request.id);
+            // The banner already shows the command, so a failed prefill must not block the shell.
+            if prefill(&mut command, &shell, &directory.join("shell"), &line).unwrap_or(false) {
+                execute!(
+                    terminal.backend_mut(),
+                    Print(format!(
+                        "miau: `{line}` is ready at the prompt. Press Enter to run it.\r\n"
+                    ))
+                )?;
+            }
+        }
     }
     command
         .current_dir(cwd)

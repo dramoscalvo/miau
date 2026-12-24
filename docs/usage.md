@@ -267,13 +267,15 @@ When a step needs such a command, for example `sudo docker compose up -d`, the a
 waits. miau rings the terminal bell and replaces the key hints with a yellow notice:
 
 ```text
-agent waits · press ! then type `miau op 1` to run: sudo docker compose up -d
+agent waits · press ! then run `miau op 1` for: sudo docker compose up -d
 ```
 
 Press `!`. The shell banner shows every waiting request in full, with its working directory and the command lines that
-answer it. Read the command, then answer it yourself:
+answer it. In zsh and bash, `miau op` with the number of the oldest waiting request is already written at the first
+prompt. Read the command, then press Enter to run it, or edit the line to refuse it. In other shells, type the line
+yourself. miau does not fill the prompt again for other requests, or for requests that arrive while the shell is open:
 
-| You type | Result |
+| Command line | Result |
 | --- | --- |
 | `miau op` | Lists the waiting requests. |
 | `miau op 1` | Runs request 1 on your terminal, so `sudo` can ask for your password. |

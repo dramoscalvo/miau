@@ -8,6 +8,7 @@ pub mod handoff;
 pub mod help;
 pub mod layout;
 mod pane;
+mod prefill;
 mod reference_finder;
 mod references;
 mod sources;

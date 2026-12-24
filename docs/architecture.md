@@ -63,8 +63,10 @@ named pipe and only reads files, because an agent sandbox may forbid file writes
 The miau that started the agent owns the pipe for the lifetime of that agent, assigns request numbers, and withdraws
 unanswered requests when the agent ends. The operator side (`miau op`) runs the command on the operator's terminal and
 writes the outcome atomically; the asking process polls for it. The terminal context only displays waiting requests
-and passes the directory to the `!` shell. No request is ever run without the operator typing its command line, the
-outcome goes only to the asking process, and nothing here approves or advances a workflow step.
+and passes the directory to the `!` shell. For zsh and bash, it also writes a startup file to `requests/shell/` that loads
+the operator's own configuration and puts `miau op N` on the first prompt. No request is ever run without the operator
+submitting its command line, the outcome goes only to the asking process, and nothing here approves or advances a
+workflow step.
 
 Workflow nodes may opt into a named session group. At process start, the
 orchestrator selects only the newest captured session from an earlier node with
