@@ -792,8 +792,12 @@ pub fn render(frame: &mut Frame<'_>, area: Rect, view: FlowView<'_>) {
         .map(|run| flow_rows(run, (viewed_node, spinner), agents))
         .unwrap_or_default();
     let mut node_state = ListState::default().with_selected(Some(viewed_node));
+    let flow_title = run.map_or_else(
+        || " Flow ".to_owned(),
+        |run| format!(" Flow · #{} ", run.id),
+    );
     frame.render_stateful_widget(
-        List::new(items).block(pane::block(" Flow ", focus == Focus::Flow)),
+        List::new(items).block(pane::block(&flow_title, focus == Focus::Flow)),
         nodes_area,
         &mut node_state,
     );
@@ -1056,6 +1060,37 @@ mod tests {
         let run = run_with_two_reviews();
         assert!(super::gate_guidance(&run, 0).contains("approval returns to review-architecture"));
         assert!(!super::gate_guidance(&run, 1).contains("approval returns"));
+    }
+
+    #[test]
+    fn flow_pane_title_shows_the_number_of_the_open_run() {
+        let mut run = run_with_status(NodeStatus::Done);
+        run.id = "0042".into();
+        let mut terminal = Terminal::new(TestBackend::new(100, 15)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render(
+                    frame,
+                    frame.area(),
+                    FlowView {
+                        run: Some(&run),
+                        viewed_node: 0,
+                        artifact: "",
+                        stream: &[],
+                        scroll: 0,
+                        focus: Focus::Flow,
+                        spinner: 0,
+                        activity: "",
+                        detail_view: DetailView::Artifact,
+                        working_tree: WorkingTreeView::empty(),
+                        agents: &agent_configs(),
+                    },
+                );
+            })
+            .unwrap();
+
+        assert!(buffer_text(&terminal).contains("Flow · #0042"));
     }
 
     #[test]
